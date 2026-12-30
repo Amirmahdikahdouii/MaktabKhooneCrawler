@@ -4,6 +4,10 @@ A fast, local web app that signs in to [MaktabKhoone](https://maktabkhooneh.org)
 HTTP (`httpx`, no browser), extracts a Course's videos in their original chapter/lesson
 hierarchy, and downloads them one after another with live progress and logs.
 
+![Dashboard demo: paste a course link, select lessons, and follow download progress and logs](docs/assets/dashboard-demo.gif)
+
+[Watch the 20-second dashboard demo with sound](docs/assets/dashboard-demo.mp4)
+
 ## Features
 
 - Pure-`httpx` login and session caching (no Selenium / browser required)

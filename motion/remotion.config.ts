@@ -6,6 +6,15 @@
  */
 
 import { Config } from "@remotion/cli/config";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const chrome = join(
+  homedir(),
+  ".local/share/remotion/chrome-headless-shell/chrome-headless-shell-linux64/chrome-headless-shell",
+);
+if (existsSync(chrome)) Config.setBrowserExecutable(chrome);
 
 Config.setRspack(true);
 Config.setVideoImageFormat("jpeg");

@@ -1,5 +1,11 @@
 ## Agent skills
 
+### Remotion rendering
+
+Run Remotion CLI commands from `motion/` so `remotion.config.ts` uses the shared Chrome Headless Shell under `~/.local/share/remotion/chrome-headless-shell/`. For Node API renders, pass `~/.local/share/remotion/chrome-headless-shell/chrome-headless-shell-linux64/chrome-headless-shell` as `browserExecutable` after expanding `~`.
+
+Use `npm run render:all` for the dashboard reel and README GIF. Run renders sequentially because Rspack shares a single cache lock.
+
 ### Issue tracker
 
 Issues live in GitHub Issues for `Amirmahdikahdouii/MaktabKhooneCrawler` via the `gh` CLI. See `docs/agents/issue-tracker.md`.

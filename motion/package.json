@@ -25,6 +25,9 @@
   },
   "scripts": {
     "dev": "remotion studio",
+    "render:demo": "remotion render DashboardReel out/dashboard-demo.mp4 && node -e \"require('node:fs').copyFileSync('out/dashboard-demo.mp4', '../docs/assets/dashboard-demo.mp4')\"",
+    "render:gif": "remotion render DashboardReadme ../docs/assets/dashboard-demo.gif --image-format=png --every-nth-frame=1",
+    "render:all": "npm run render:demo && npm run render:gif",
     "build": "remotion bundle",
     "upgrade": "remotion upgrade",
     "lint": "eslint src && tsc"
