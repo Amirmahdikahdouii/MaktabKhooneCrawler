@@ -1,6 +1,19 @@
-.idea/
-.venv/
+# Secrets & local state
 .env
-*.txt
+.maktabkhoone/
+
+# Downloaded videos
+downloads/
+
+# Python
+.venv/
 __pycache__/
-*.pyc
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Frontend
+node_modules/
+dist/
+.vite/
