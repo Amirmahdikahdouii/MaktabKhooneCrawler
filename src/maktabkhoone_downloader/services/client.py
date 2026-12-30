@@ -130,9 +130,9 @@ class MaktabKhooneClient:
             data = response.json()
         except ValueError as exc:
             raise StreamError("Stream response was not valid JSON") from exc
-        url = _pick_mp4(data)
-        if url:
-            return StreamInfo(kind="file", url=url)
+        urls = _pick_mp4_candidates(data)
+        if urls:
+            return StreamInfo(kind="file", url=urls[0], fallback_urls=tuple(urls[1:]))
         hls_url = _pick_hls(data)
         if hls_url:
             return StreamInfo(kind="hls", url=hls_url)
@@ -203,9 +203,10 @@ def _quality_score(node: dict[str, Any], key: str = "", url: str = "") -> int:
     return 0
 
 
-def _pick_mp4(payload: Any) -> str | None:
-    best_url: str | None = None
-    best_score = -1
+def _pick_mp4_candidates(payload: Any) -> list[str]:
+    found: list[tuple[int, int, str]] = []
+    seen: set[str] = set()
+    order = 0
     direct_keys = (
         "download_url",
         "video_url",
@@ -220,12 +221,12 @@ def _pick_mp4(payload: Any) -> str | None:
     )
 
     def consider(url: str, score: int) -> None:
-        nonlocal best_url, best_score
-        if not url.startswith("http") or _is_manifest_url(url):
+        nonlocal order
+        if not url.startswith("http") or _is_manifest_url(url) or url in seen:
             return
-        if score > best_score:
-            best_score = score
-            best_url = url
+        seen.add(url)
+        found.append((score, order, url))
+        order += 1
 
     def walk(node: Any) -> None:
         if isinstance(node, dict):
@@ -241,7 +242,8 @@ def _pick_mp4(payload: Any) -> str | None:
                 walk(item)
 
     walk(payload)
-    return best_url
+    found.sort(key=lambda item: (-item[0], item[1]))
+    return [url for _, _, url in found]
 
 
 def _pick_hls(payload: Any) -> str | None:

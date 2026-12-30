@@ -30,6 +30,35 @@ def _display_url(url: str) -> str:
     return f"{parts.scheme}://{parts.netloc}{parts.path}"
 
 
+def _backoff(attempt: int) -> float:
+    return min(8.0, 0.5 * (2**attempt)) + random.uniform(0.0, 0.25)
+
+
+def _finalize_file(source: Path, destination: Path) -> None:
+    """Move a completed download to its final path without partial files."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.replace(source, destination)
+        return
+    except OSError:
+        pass
+    tmp = destination.with_name(destination.name + ".tmp")
+    try:
+        shutil.copyfile(source, tmp)
+        os.replace(tmp, destination)
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+    if source.exists():
+        try:
+            source.unlink()
+        except OSError:
+            pass
+
+
 class VideoDownloader:
     """Downloads one video at a time, driven by the job manager."""
 
@@ -84,8 +113,7 @@ class VideoDownloader:
                     raise DownloadError(f"GET {_display_url(url)} returned {resp.status_code}")
                 last_error = f"status {resp.status_code}"
             if attempt < retries:
-                delay = min(8.0, 0.5 * (2**attempt)) + random.uniform(0.0, 0.25)
-                await self._sleep_or_cancel(delay, cancel_event)
+                await self._sleep_or_cancel(_backoff(attempt), cancel_event)
         raise DownloadError(f"Request to {_display_url(url)} failed after retries: {last_error}")
 
     async def _download_segment(
@@ -126,8 +154,7 @@ class VideoDownloader:
                     except OSError:
                         pass
             if attempt < retries:
-                delay = min(8.0, 0.5 * (2**attempt)) + random.uniform(0.0, 0.25)
-                await self._sleep_or_cancel(delay, cancel_event)
+                await self._sleep_or_cancel(_backoff(attempt), cancel_event)
         raise DownloadError(f"Segment download failed after retries: {last_error}")
 
     async def download(
@@ -292,7 +319,7 @@ class VideoDownloader:
             message = stderr.decode("utf-8", errors="replace").strip()[-400:]
             raise DownloadError(f"ffmpeg failed to assemble MP4: {message}")
         size = assembled.stat().st_size
-        shutil.move(str(assembled), str(output_path))
+        _finalize_file(assembled, output_path)
         shutil.rmtree(work_dir, ignore_errors=True)
         await on_progress(
             DownloadProgress(
@@ -363,7 +390,7 @@ class VideoDownloader:
             message = stderr.decode("utf-8", errors="replace").strip()[-400:]
             raise DownloadError(f"ffmpeg failed to download DASH stream: {message}")
         size = assembled.stat().st_size
-        shutil.move(str(assembled), str(output_path))
+        _finalize_file(assembled, output_path)
         shutil.rmtree(work_dir, ignore_errors=True)
         await on_progress(
             DownloadProgress(
@@ -382,6 +409,37 @@ class VideoDownloader:
         cancel_event: asyncio.Event,
         on_progress: ProgressCallback,
     ) -> None:
+        urls = [stream.url, *stream.fallback_urls]
+        last_error: Exception | None = None
+        for index, url in enumerate(urls):
+            if cancel_event.is_set():
+                raise DownloadCancelled()
+            if index > 0:
+                part = work_dir / "download.part"
+                if part.exists():
+                    try:
+                        part.unlink()
+                    except OSError:
+                        pass
+            try:
+                await self._download_direct_url(
+                    url, output_path, work_dir, cancel_event, on_progress
+                )
+                return
+            except DownloadError as exc:
+                last_error = exc
+                if cancel_event.is_set():
+                    raise DownloadCancelled() from exc
+        raise DownloadError(f"Direct download failed: {last_error}")
+
+    async def _download_direct_url(
+        self,
+        url: str,
+        output_path: Path,
+        work_dir: Path,
+        cancel_event: asyncio.Event,
+        on_progress: ProgressCallback,
+    ) -> None:
         part = work_dir / "download.part"
         retries = 3
         last_error = "unknown error"
@@ -393,15 +451,12 @@ class VideoDownloader:
             if existing:
                 headers["Range"] = f"bytes={existing}-"
             try:
-                request = self.http.build_request("GET", stream.url, headers=headers)
+                request = self.http.build_request("GET", url, headers=headers)
                 resp = await self.http.send(request, stream=True)
             except httpx.HTTPError as exc:
                 last_error = f"{type(exc).__name__}: {exc}"
                 if attempt < retries:
-                    await self._sleep_or_cancel(
-                        min(8.0, 0.5 * (2**attempt)) + random.uniform(0, 0.25),
-                        cancel_event,
-                    )
+                    await self._sleep_or_cancel(_backoff(attempt), cancel_event)
                     continue
                 raise DownloadError(f"Direct download failed: {last_error}") from exc
             try:
@@ -444,7 +499,7 @@ class VideoDownloader:
                                 )
                                 last_emit = now
                     size = part.stat().st_size
-                    shutil.move(str(part), str(output_path))
+                    _finalize_file(part, output_path)
                     shutil.rmtree(work_dir, ignore_errors=True)
                     await on_progress(
                         DownloadProgress(
@@ -462,8 +517,5 @@ class VideoDownloader:
             finally:
                 await resp.aclose()
             if attempt < retries:
-                await self._sleep_or_cancel(
-                    min(8.0, 0.5 * (2**attempt)) + random.uniform(0, 0.25),
-                    cancel_event,
-                )
+                await self._sleep_or_cancel(_backoff(attempt), cancel_event)
         raise DownloadError(f"Direct download failed after retries: {last_error}")

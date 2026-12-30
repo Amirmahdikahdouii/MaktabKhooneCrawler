@@ -16,7 +16,7 @@ from maktabkhoone_downloader import __version__
 from maktabkhoone_downloader.api.routes import router
 from maktabkhoone_downloader.config import Settings
 from maktabkhoone_downloader.db.repo import JobRepository
-from maktabkhoone_downloader.services.auth import AuthService
+from maktabkhoone_downloader.services.auth import AuthService, CaptchaSolver
 from maktabkhoone_downloader.services.client import MaktabKhooneClient
 from maktabkhoone_downloader.services.downloader import VideoDownloader
 from maktabkhoone_downloader.services.events import EventBus
@@ -30,6 +30,7 @@ def create_app(
     settings: Settings | None = None,
     *,
     upstream_transport: httpx.AsyncBaseTransport | None = None,
+    captcha_solver: CaptchaSolver | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
 
@@ -54,13 +55,17 @@ def create_app(
             raise
 
         user_agents = UserAgentRotator()
+        max_connections = max(1, int(settings.max_connections))
         http = httpx.AsyncClient(
             timeout=httpx.Timeout(settings.request_timeout),
-            limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
+            limits=httpx.Limits(
+                max_connections=max_connections,
+                max_keepalive_connections=max(1, max_connections // 2),
+            ),
             follow_redirects=True,
             transport=upstream_transport,
         )
-        auth = AuthService(settings, http, user_agents)
+        auth = AuthService(settings, http, user_agents, captcha_solver=captcha_solver)
         client = MaktabKhooneClient(http, auth, user_agents)
         downloader = VideoDownloader(http, user_agents)
         events = EventBus()

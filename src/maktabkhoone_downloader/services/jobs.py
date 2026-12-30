@@ -18,6 +18,7 @@ from maktabkhoone_downloader.services.downloader import VideoDownloader
 from maktabkhoone_downloader.services.errors import (
     DownloadCancelled,
     ExtractionError,
+    JobConflictError,
     JobNotFoundError,
 )
 from maktabkhoone_downloader.services.events import EventBus
@@ -96,6 +97,9 @@ class JobManager:
         async with self._create_lock:
             existing = await self.repo.find_unfinished_job(ref.slug_id)
             if existing is not None:
+                if force and not existing.force:
+                    await self.repo.update_job(existing.id, force=True)
+                    existing.force = True
                 if existing.status in ("interrupted", "failed", "canceled"):
                     resumed = await self.resume(str(existing.id))
                     return resumed, True
@@ -112,11 +116,13 @@ class JobManager:
             if skipped:
                 message += f" ({skipped} already on disk)"
             await self._log(job.id, "info", message)
+            for skipped in outline.skipped_units:
+                await self._log(job.id, "warning", f"Skipped non-video unit: {skipped}")
             if outline.skipped_units:
                 await self._log(
                     job.id,
                     "warning",
-                    f"Skipped {outline.skipped_units} non-video unit(s)",
+                    f"Skipped {len(outline.skipped_units)} non-video unit(s)",
                 )
             self._enqueue(str(job.id))
             return job, False
@@ -178,13 +184,11 @@ class JobManager:
         if job is None:
             raise JobNotFoundError("Job not found")
         jid = str(job.id)
-        if jid == self._active_job_id:
-            return job
-        if job.status in ("completed", "running"):
-            return job
+        if jid == self._active_job_id or job.status in ("completed", "running"):
+            raise JobConflictError(f"Job cannot be resumed in status {job.status}")
         if job.status == "queued" and jid in self._queued_ids:
-            return job
-        await self.repo.reset_job_for_resume(jid)
+            raise JobConflictError("Job is already queued")
+        await self.repo.reset_job_for_resume(jid, force=bool(job.force))
         updated = await self.repo.get_job(jid)
         if updated is None:
             raise JobNotFoundError("Job not found")
@@ -211,7 +215,7 @@ class JobManager:
                 self.events.publish(jid, "job", job_dict(updated))
                 return updated
             return job
-        return job
+        raise JobConflictError(f"Cannot cancel job in status {job.status}")
 
     # ------------------------------------------------------------------ logging/events
     async def _log(

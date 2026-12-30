@@ -146,11 +146,14 @@ class JobRepository:
             )
             await session.commit()
 
-    async def reset_job_for_resume(self, job_id: uuid.UUID | str) -> None:
+    async def reset_job_for_resume(self, job_id: uuid.UUID | str, *, force: bool = False) -> None:
         parsed = _as_uuid(job_id)
         if parsed is None:
             return
         now = _now()
+        resettable = ["downloading", "assembling", "failed", "canceled"]
+        if force:
+            resettable.append("skipped")
         async with self.session_factory() as session:
             await session.execute(
                 update(Job)
@@ -166,8 +169,14 @@ class JobRepository:
                 update(VideoItem)
                 .where(
                     VideoItem.job_id == parsed,
-                    VideoItem.status.in_(("downloading", "assembling", "failed", "canceled")),
+                    VideoItem.status.in_(resettable),
                 )
-                .values(status="pending", speed_bps=None, error=None, updated_at=now)
+                .values(
+                    status="pending",
+                    speed_bps=None,
+                    error=None,
+                    progress=0.0,
+                    updated_at=now,
+                )
             )
             await session.commit()

@@ -87,8 +87,11 @@ def _unit_duration_seconds(raw_unit: dict[str, Any]) -> int:
         return max(0, int(effort))
     if raw_unit.get("duration") is not None:
         return parse_duration_seconds(raw_unit.get("duration"))
-    if raw_unit.get("effort_time_in_minutes") is not None:
-        return parse_duration_seconds(raw_unit.get("effort_time_in_minutes"))
+    minutes = raw_unit.get("effort_time_in_minutes")
+    if minutes is not None:
+        if isinstance(minutes, (int, float)) and not isinstance(minutes, bool):
+            return max(0, int(minutes * 60))
+        return parse_duration_seconds(minutes)
     return 0
 
 
@@ -126,7 +129,7 @@ def course_to_outline(data: dict[str, Any]) -> CourseOutline:
     title = _as_text(data.get("title")) or f"course-{course_id}"
 
     chapters: list[ChapterOutline] = []
-    skipped_units = 0
+    skipped_units: list[str] = []
     raw_chapters = data.get("chapters")
     if not isinstance(raw_chapters, list):
         raw_chapters = []
@@ -156,7 +159,11 @@ def course_to_outline(data: dict[str, Any]) -> CourseOutline:
             if unit_id <= 0:
                 continue
             if not _is_video_unit(raw_unit):
-                skipped_units += 1
+                unit_title = _as_text(raw_unit.get("title")) or f"Unit {unit_id}"
+                kind = _as_text(raw_unit.get("type_display")) or str(
+                    raw_unit.get("type") or "non-video"
+                )
+                skipped_units.append(f"{unit_title} ({kind})")
                 continue
             lessons.append(
                 LessonOutline(

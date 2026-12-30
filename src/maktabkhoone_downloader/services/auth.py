@@ -7,7 +7,7 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 
@@ -29,6 +29,12 @@ CAPTCHA_WORDS = (
     "too many",
     "بیش از حد مجاز",
 )
+
+
+class CaptchaSolver(Protocol):
+    """Optional hook for solving a CAPTCHA challenge during login."""
+
+    async def solve(self, phase: str) -> str: ...
 
 
 def _is_captcha_text(*values: Any) -> bool:
@@ -106,10 +112,13 @@ class AuthService:
         settings: Settings,
         http: httpx.AsyncClient,
         user_agents: UserAgentRotator,
+        *,
+        captcha_solver: CaptchaSolver | None = None,
     ) -> None:
         self.settings = settings
         self.http = http
         self.user_agents = user_agents
+        self._captcha_solver = captcha_solver
         self._store = SessionStore(settings.session_file)
         self._authenticated = False
         self._lock = asyncio.Lock()
@@ -197,14 +206,12 @@ class AuthService:
             "tessera": account,
             "g-recaptcha-response": CAPTCHA_PLACEHOLDER,
         }
-        try:
-            check_resp = await self.http.post(
-                f"{API_BASE}/auth/check-active-user",
-                files={k: (None, v) for k, v in check_fields.items()},
-                headers=form_headers,
-            )
-        except httpx.HTTPError as exc:
-            raise AuthError(f"Could not reach maktabkhooneh.org login: {exc}") from exc
+        check_resp = await self._post_auth_form(
+            "identifier check",
+            f"{API_BASE}/auth/check-active-user",
+            check_fields,
+            form_headers,
+        )
         self._raise_for_login_phase(check_resp, "identifier check")
         check_data = _json_or_empty(check_resp)
         if check_data.get("status") != "success":
@@ -220,14 +227,12 @@ class AuthService:
             "password": password,
             "g-recaptcha-response": CAPTCHA_PLACEHOLDER,
         }
-        try:
-            login_resp = await self.http.post(
-                f"{API_BASE}/auth/login-authentication",
-                files={k: (None, v) for k, v in login_fields.items()},
-                headers=form_headers,
-            )
-        except httpx.HTTPError as exc:
-            raise AuthError(f"Could not reach maktabkhooneh.org login: {exc}") from exc
+        login_resp = await self._post_auth_form(
+            "login",
+            f"{API_BASE}/auth/login-authentication",
+            login_fields,
+            form_headers,
+        )
         self._raise_for_login_phase(login_resp, "login")
         login_data = _json_or_empty(login_resp)
         if login_data.get("status") != "success":
@@ -238,6 +243,48 @@ class AuthService:
         self._store.save(account, self.http.cookies)
         logger.info("Logged in to maktabkhooneh.org")
         return self.session_fingerprint()
+
+    async def _post_auth_form(
+        self,
+        phase: str,
+        url: str,
+        fields: dict[str, str],
+        headers: dict[str, str],
+    ) -> httpx.Response:
+        try:
+            resp = await self.http.post(
+                url,
+                files={k: (None, v) for k, v in fields.items()},
+                headers=headers,
+            )
+        except httpx.HTTPError as exc:
+            raise AuthError(f"Could not reach maktabkhooneh.org login: {exc}") from exc
+        if not self._is_captcha_response(resp):
+            return resp
+        if self._captcha_solver is None:
+            raise CaptchaError("MaktabKhoone blocked the login attempt with a CAPTCHA/rate limit")
+        solved = await self._captcha_solver.solve(phase)
+        if not isinstance(solved, str) or not solved:
+            raise CaptchaError("CAPTCHA solver did not return a token")
+        solved_fields = dict(fields)
+        solved_fields["g-recaptcha-response"] = solved
+        try:
+            return await self.http.post(
+                url,
+                files={k: (None, v) for k, v in solved_fields.items()},
+                headers=headers,
+            )
+        except httpx.HTTPError as exc:
+            raise AuthError(f"Could not reach maktabkhooneh.org login: {exc}") from exc
+
+    @staticmethod
+    def _is_captcha_response(resp: httpx.Response) -> bool:
+        if resp.status_code == 429:
+            return True
+        if _is_captcha_text(_safe_detail(resp)):
+            return True
+        data = _json_or_empty(resp)
+        return data.get("status") == "failure" and _is_captcha_text(data.get("message"))
 
     def _raise_for_login_phase(self, resp: httpx.Response, phase: str) -> None:
         detail = _safe_detail(resp)

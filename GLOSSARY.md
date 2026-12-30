@@ -10,7 +10,11 @@ _Avoid_: Package, playlist, class
 
 **Video**:
 A single lecture video belonging to a **Course**; the only content the downloader saves (no quizzes, attachments, audio, or subtitles).
-_Avoid_: Lesson, session, clip, stream
+_Avoid_: Session, clip, stream
+
+**Lesson**:
+An ordered unit entry inside a **Chapter** as MaktabKhoone presents it (lecture, quiz, attachment, etc.). A Lesson whose type is lecture/video is a **Video**; lesson order and title are preserved in the output layout.
+_Avoid_: Unit, item
 
 **Chapter**:
 The ordered grouping of **Videos** within a **Course**, preserved as a folder in the output layout.

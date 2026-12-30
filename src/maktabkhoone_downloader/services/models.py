@@ -33,7 +33,7 @@ class CourseOutline:
     course_id: int
     title: str
     chapters: list[ChapterOutline] = field(default_factory=list)
-    skipped_units: int = 0
+    skipped_units: list[str] = field(default_factory=list)
 
     @property
     def videos(self) -> list[tuple[int, LessonOutline]]:
@@ -49,6 +49,7 @@ class CourseOutline:
 class StreamInfo:
     kind: Literal["file", "hls", "dash"]
     url: str
+    fallback_urls: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

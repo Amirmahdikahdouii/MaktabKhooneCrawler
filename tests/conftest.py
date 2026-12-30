@@ -16,6 +16,7 @@ class FakeSite:
         self.login_calls = 0
         self.check_calls = 0
         self.check_response: dict = {"status": "success", "message": "get-pass"}
+        self.check_accept_token: str | None = None
         self.login_response: dict = {
             "status": "success",
             "message": "ok",
@@ -59,6 +60,8 @@ class FakeSite:
             body = request.content.decode("utf-8", errors="replace")
             if "g-recaptcha-response" not in body:
                 return httpx.Response(400, json={"detail": "captcha missing"})
+            if self.check_accept_token and self.check_accept_token in body:
+                return httpx.Response(200, json={"status": "success", "message": "get-pass"})
             return httpx.Response(200, json=self.check_response)
         if path == "/api/v1/auth/login-authentication":
             self.login_calls += 1

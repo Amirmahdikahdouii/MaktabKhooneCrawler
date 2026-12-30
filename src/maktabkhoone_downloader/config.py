@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     port: int = 8000
 
     request_timeout: float = 30.0
+    max_connections: int = 32
 
     @property
     def session_file(self) -> Path:

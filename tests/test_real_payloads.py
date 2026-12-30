@@ -114,6 +114,10 @@ async def test_real_outline_and_best_direct_mp4_shape(make_app, fake_site, setti
     assert video["status"] == "done"
     assert "Skipped 1 non-video unit(s)" in [line["message"] for line in finished["logs"]]
     assert any(line["message"] == "Skipped 1 non-video unit(s)" for line in finished["logs"])
+    assert any(
+        line["message"] == "Skipped non-video unit: کوییز فصل اول (Quiz)"
+        for line in finished["logs"]
+    )
     path = (
         settings.out_dir
         / "آموزش Asynchronous در جاوا اسکریپت (1120)"
