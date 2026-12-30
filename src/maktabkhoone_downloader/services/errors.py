@@ -70,3 +70,7 @@ class JobNotFoundError(MaktabKhooneError):
 
 class JobConflictError(MaktabKhooneError):
     """A job cannot perform the requested transition in its current state."""
+
+
+class VideoSelectionError(MaktabKhooneError):
+    """A download plan does not name a valid set of videos for this job."""

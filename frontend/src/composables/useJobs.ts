@@ -1,5 +1,5 @@
 import { onBeforeUnmount, ref } from 'vue'
-import { cancelJob, createJob, fetchJob, fetchJobs, resumeJob } from '../api'
+import { cancelJob, createJob, deleteJob, fetchJob, fetchJobs, fetchVideoLinks, resumeJob, startJob } from '../api'
 import { translateError } from '../errors'
 import type { CreateJobPayload, JobDetail, JobSummary, LogLine, VideoItem } from '../types'
 
@@ -16,6 +16,7 @@ export function useJobs() {
   const selecting = ref(false)
   const creating = ref(false)
   const actionPending = ref(false)
+  const exporting = ref(false)
   const errorMessage = ref<string | null>(null)
 
   const eventSources = new Map<string, EventSource>()
@@ -106,11 +107,11 @@ export function useJobs() {
     eventSources.set(jobId, source)
 
     source.addEventListener('snapshot', (event) => {
-      if (selectedId.value !== jobId) return
       const data = JSON.parse((event as MessageEvent).data) as JobDetail
-      detail.value = data
+      if (selectedId.value === jobId) detail.value = data
       mergeSummary(data)
     })
+    source.addEventListener('deleted', () => removeFromList(jobId))
     source.addEventListener('job', (event) => {
       const data = JSON.parse((event as MessageEvent).data) as JobSummary
       if (selectedId.value === jobId) {
@@ -183,12 +184,8 @@ export function useJobs() {
       detail.value = created
       selecting.value = false
       mergeSummary(created)
+      closeInactiveEvents()
       connectEvents(created.id)
-      fetchJobs()
-        .then((list) => {
-          jobs.value = list
-        })
-        .catch(() => undefined)
       return created
     } catch (error) {
       showError(messageOf(error))
@@ -198,17 +195,20 @@ export function useJobs() {
     }
   }
 
-  async function resumeSelected() {
+  async function runSelectedAction(action: (id: string) => Promise<JobDetail>) {
     const jobId = selectedId.value
-    if (!jobId) return
+    if (!jobId || actionPending.value) return
     actionPending.value = true
     dismissError()
     try {
-      const updated = await resumeJob(jobId)
-      if (selectedId.value !== jobId) return
-      detail.value = updated
+      const updated = await action(jobId)
+      // Reconnect for a fresh snapshot after the action rather than racing older SSE events.
+      closeEvents(jobId)
+      if (selectedId.value === jobId) detail.value = updated
       mergeSummary(updated)
-      if (!eventSources.has(jobId)) connectEvents(jobId)
+      if (selectedId.value === jobId || ['running', 'queued'].includes(updated.status)) {
+        connectEvents(jobId)
+      }
     } catch (error) {
       showError(messageOf(error))
     } finally {
@@ -216,20 +216,57 @@ export function useJobs() {
     }
   }
 
-  async function cancelSelected() {
-    const jobId = selectedId.value
-    if (!jobId) return
+  const resumeSelected = () => runSelectedAction(resumeJob)
+  const startSelected = (videoIds: number[]) => runSelectedAction((id) => startJob(id, videoIds))
+  const cancelSelected = () => runSelectedAction(cancelJob)
+
+  function removeFromList(jobId: string) {
+    closeEvents(jobId)
+    jobs.value = jobs.value.filter((job) => job.id !== jobId)
+    if (selectedId.value !== jobId) return
+    selectedId.value = null
+    detail.value = null
+    selecting.value = false
+    if (jobs.value[0]) void selectJob(jobs.value[0].id)
+  }
+
+  async function removeCourse(jobId: string) {
+    if (actionPending.value || !window.confirm('دوره از فهرست حذف شود؟ فایل‌های دانلودشده باقی می‌مانند.')) return
     actionPending.value = true
     dismissError()
     try {
-      const updated = await cancelJob(jobId)
-      if (selectedId.value !== jobId) return
-      detail.value = updated
-      mergeSummary(updated)
+      await deleteJob(jobId)
+      removeFromList(jobId)
     } catch (error) {
       showError(messageOf(error))
     } finally {
       actionPending.value = false
+    }
+  }
+
+  async function exportSelected(videoId?: number) {
+    const job = detail.value
+    if (!job || exporting.value) return
+    exporting.value = true
+    dismissError()
+    try {
+      const data = await fetchVideoLinks(job.id, videoId)
+      const single = videoId !== undefined
+      const text = single ? `${data.videos[0].url}\n` : JSON.stringify(data, null, 2)
+      const url = URL.createObjectURL(new Blob([text], {
+        type: single ? 'text/plain;charset=utf-8' : 'application/json',
+      }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = single
+        ? `course-${job.course_id}-video-${videoId}.txt`
+        : `course-${job.course_id}-links.json`
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (error) {
+      showError(messageOf(error))
+    } finally {
+      exporting.value = false
     }
   }
 
@@ -255,12 +292,16 @@ export function useJobs() {
     selecting,
     creating,
     actionPending,
+    exporting,
     errorMessage,
     init,
     selectJob,
     submitJob,
     resumeSelected,
+    startSelected,
     cancelSelected,
+    removeCourse,
+    exportSelected,
     dismissError,
   }
 }

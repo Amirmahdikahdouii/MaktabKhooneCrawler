@@ -62,6 +62,11 @@ uv run maktabkhoone-web
 
 Open <http://127.0.0.1:8000>.
 
+Paste a course link and extract its video list. Then select the videos you want, drag them
+into order (or use the arrow buttons), and start the download. You can export one video link
+as a text file or all course links as JSON. Exported URLs may expire. Removing a course from
+the dashboard does not delete any files; cancel an active download before removing it.
+
 For frontend development, run `npm run dev` in `frontend/` (Vite proxies `/api` to
 `127.0.0.1:8000`).
 
@@ -69,9 +74,13 @@ For frontend development, run `npm run dev` in `frontend/` (Vite proxies `/api` 
 
 - `GET /api/health`
 - `GET /api/jobs` — list Download Jobs
-- `POST /api/jobs` — body `{ "course_url": "...", "force": false }`; creates or resumes a job
+- `POST /api/jobs/extract` — body `{ "course_url": "...", "force": false }`; list videos without starting a download
+- `POST /api/jobs` — legacy immediate create/resume endpoint with the same body
 - `GET /api/jobs/{id}` — job detail with videos and logs
-- `GET /api/jobs/{id}/events` — SSE stream (`snapshot`, `job`, `video`, `log`, `alert`)
+- `POST /api/jobs/{id}/start` — body `{ "video_ids": [3, 1] }`; queue only those video IDs in that order
+- `GET /api/jobs/{id}/links` — export all links; use `?video_id=3` for one video
+- `DELETE /api/jobs/{id}` — remove an inactive course entry, preserving local files
+- `GET /api/jobs/{id}/events` — SSE stream (`snapshot`, `job`, `video`, `log`, `alert`, `deleted`)
 - `POST /api/jobs/{id}/resume`
 - `POST /api/jobs/{id}/cancel`
 

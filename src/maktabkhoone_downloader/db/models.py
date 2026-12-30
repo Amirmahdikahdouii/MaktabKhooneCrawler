@@ -6,6 +6,7 @@ import uuid
 from datetime import UTC, datetime
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     Boolean,
     DateTime,
@@ -37,6 +38,7 @@ class Job(Base):
     output_dir: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(32), index=True, default="queued")
     force: Mapped[bool] = mapped_column(Boolean, default=False)
+    download_video_ids: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -51,6 +53,13 @@ class Job(Base):
         order_by="VideoItem.position",
         lazy="selectin",
     )
+
+    @property
+    def planned_videos(self) -> list[VideoItem]:
+        if self.status == "ready" or self.download_video_ids is None:
+            return self.videos
+        by_id = {video.id: video for video in self.videos}
+        return [by_id[video_id] for video_id in self.download_video_ids]
 
 
 class VideoItem(Base):

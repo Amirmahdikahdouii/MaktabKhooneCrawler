@@ -80,6 +80,12 @@ interface StatusMeta {
 
 export function jobStatusMeta(status: string): StatusMeta {
   switch (status) {
+    case 'ready':
+      return {
+        label: 'آماده انتخاب',
+        chip: 'bg-sky-500/15 text-sky-200 border-sky-400/25',
+        dot: 'bg-sky-300',
+      }
     case 'queued':
       return {
         label: 'در صف',

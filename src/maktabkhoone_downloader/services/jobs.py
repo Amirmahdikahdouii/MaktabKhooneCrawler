@@ -20,11 +20,17 @@ from maktabkhoone_downloader.services.errors import (
     ExtractionError,
     JobConflictError,
     JobNotFoundError,
+    VideoSelectionError,
 )
 from maktabkhoone_downloader.services.events import EventBus
 from maktabkhoone_downloader.services.layout import course_folder_name, lesson_output_path
 from maktabkhoone_downloader.services.models import CourseOutline, CourseRef, DownloadProgress
-from maktabkhoone_downloader.services.serialization import job_dict, log_dict, video_dict
+from maktabkhoone_downloader.services.serialization import (
+    job_detail_dict,
+    job_dict,
+    log_dict,
+    video_dict,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +66,7 @@ class JobManager:
         self._worker_task: asyncio.Task[None] | None = None
         self._cancel_events: dict[str, asyncio.Event] = {}
         self._active_job_id: str | None = None
-        self._create_lock = asyncio.Lock()
+        self._transition_lock = asyncio.Lock()
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
@@ -92,16 +98,24 @@ class JobManager:
         course_input: str,
         *,
         force: bool = False,
+        extract_only: bool = False,
     ) -> tuple[Job, bool]:
         ref = parse_course_ref(course_input)
-        async with self._create_lock:
-            existing = await self.repo.find_unfinished_job(ref.slug_id)
+        async with self._transition_lock:
+            existing = await self.repo.find_job_for_course(
+                ref.slug_id, include_completed=extract_only
+            )
             if existing is not None:
-                if force and not existing.force:
+                if force and not existing.force and existing.status not in ("running", "queued"):
                     await self.repo.update_job(existing.id, force=True)
                     existing.force = True
+                if extract_only:
+                    return existing, False
+                if existing.status == "ready":
+                    started = await self._queue_job(existing, [v.id for v in existing.videos])
+                    return started, False
                 if existing.status in ("interrupted", "failed", "canceled"):
-                    resumed = await self.resume(str(existing.id))
+                    resumed = await self._queue_job(existing)
                     return resumed, True
                 return existing, False
 
@@ -110,11 +124,13 @@ class JobManager:
                 outline,
                 course_input=course_input,
                 force=force,
+                status="ready" if extract_only else "queued",
             )
             skipped = sum(1 for v in job.videos if v.status == "skipped")
             if outline.enrolled:
                 await self._log_auto_enrollment(job)
-            message = f"Queued course «{outline.title}» — {len(job.videos)} videos"
+            action = "Extracted" if extract_only else "Queued"
+            message = f"{action} course «{outline.title}» — {len(job.videos)} videos"
             if skipped:
                 message += f" ({skipped} already on disk)"
             await self._log(job.id, "info", message)
@@ -126,7 +142,8 @@ class JobManager:
                     "warning",
                     f"Skipped {len(outline.skipped_units)} non-video unit(s)",
                 )
-            self._enqueue(str(job.id))
+            if not extract_only:
+                self._enqueue(str(job.id))
             return job, False
 
     async def _create_job_from_outline(
@@ -135,6 +152,7 @@ class JobManager:
         *,
         course_input: str,
         force: bool,
+        status: str,
     ) -> Job:
         videos: list[VideoItem] = []
         position = 0
@@ -144,7 +162,7 @@ class JobManager:
                     self.settings.out_dir, outline, chapter, lesson
                 ).resolve()
                 already = output_path.exists() and output_path.stat().st_size > 0
-                status = "skipped" if (already and not force) else "pending"
+                video_status = "skipped" if (already and not force) else "pending"
                 size = output_path.stat().st_size if already else 0
                 videos.append(
                     VideoItem(
@@ -157,10 +175,10 @@ class JobManager:
                         lesson_order=lesson.order,
                         duration_seconds=lesson.duration_seconds,
                         output_path=str(output_path),
-                        status=status,
-                        progress=100.0 if status == "skipped" else 0.0,
-                        downloaded_bytes=size if status == "skipped" else 0,
-                        total_bytes=size if status == "skipped" else None,
+                        status=video_status,
+                        progress=100.0 if video_status == "skipped" else 0.0,
+                        downloaded_bytes=size if video_status == "skipped" else 0,
+                        total_bytes=size if video_status == "skipped" else None,
                     )
                 )
                 position += 1
@@ -176,33 +194,86 @@ class JobManager:
             course_title=outline.title,
             course_url=(course_input or "").strip(),
             output_dir=str(folder),
-            status="queued",
+            status=status,
             force=bool(force),
         )
         return await self.repo.create_job(job, videos)
 
-    async def resume(self, job_id: str) -> Job:
+    async def _require_job(self, job_id: str) -> Job:
         job = await self.repo.get_job(job_id)
         if job is None:
             raise JobNotFoundError("Job not found")
+        return job
+
+    async def start_download(self, job_id: str, video_ids: list[int]) -> Job:
+        async with self._transition_lock:
+            job = await self._require_job(job_id)
+            if str(job.id) == self._active_job_id or job.status in ("queued", "running"):
+                raise JobConflictError("Job is already queued or running")
+            selected = set(video_ids)
+            if (
+                not selected
+                or len(selected) != len(video_ids)
+                or not selected.issubset({v.id for v in job.videos})
+            ):
+                raise VideoSelectionError("Select one or more distinct videos from this course")
+            return await self._queue_job(job, video_ids)
+
+    async def export_links(self, job_id: str, video_id: int | None) -> list[dict[str, Any]]:
+        job = await self._require_job(job_id)
+        videos = [video for video in job.videos if video_id is None or video.id == video_id]
+        if not videos:
+            raise JobNotFoundError("Video not found in this course")
+        course_ref = parse_course_ref(job.course_url)
+        links = []
+        for video in videos:
+            stream = await self.client.fetch_video_url(video.unit_id, course_ref=course_ref)
+            links.append(
+                {
+                    "id": video.id,
+                    "title": video.lesson_title,
+                    "chapter": video.chapter_title,
+                    "kind": stream.kind,
+                    "url": stream.url,
+                }
+            )
+        return links
+
+    async def resume(self, job_id: str) -> Job:
+        async with self._transition_lock:
+            job = await self._require_job(job_id)
+            if str(job.id) == self._active_job_id or job.status not in (
+                "interrupted",
+                "failed",
+                "canceled",
+            ):
+                raise JobConflictError(f"Job cannot be resumed in status {job.status}")
+            return await self._queue_job(job)
+
+    async def delete(self, job_id: str) -> None:
+        async with self._transition_lock:
+            job = await self._require_job(job_id)
+            if str(job.id) == self._active_job_id or job.status in ("queued", "running"):
+                raise JobConflictError("Cancel the download before removing the course")
+            await self.repo.delete_job(job.id)
+            self.events.publish(str(job.id), "deleted", {"id": str(job.id)})
+
+    async def _queue_job(self, job: Job, video_ids: list[int] | None = None) -> Job:
         jid = str(job.id)
-        if jid == self._active_job_id or job.status in ("completed", "running"):
-            raise JobConflictError(f"Job cannot be resumed in status {job.status}")
-        if job.status == "queued" and jid in self._queued_ids:
-            raise JobConflictError("Job is already queued")
-        await self.repo.reset_job_for_resume(jid, force=bool(job.force))
-        updated = await self.repo.get_job(jid)
-        if updated is None:
-            raise JobNotFoundError("Job not found")
-        await self._log(jid, "info", "Job resumed")
-        self.events.publish(jid, "job", job_dict(updated))
+        await self.repo.queue_job(jid, force=job.force, video_ids=video_ids)
+        updated = await self._require_job(jid)
+        message = "Job resumed" if video_ids is None else f"Queued {len(video_ids)} selected videos"
+        await self._log(jid, "info", message)
+        logs = await self.repo.get_logs(jid)
+        self.events.publish(jid, "snapshot", job_detail_dict(updated, logs))
         self._enqueue(jid)
         return updated
 
     async def cancel(self, job_id: str) -> Job:
-        job = await self.repo.get_job(job_id)
-        if job is None:
-            raise JobNotFoundError("Job not found")
+        async with self._transition_lock:
+            return await self._cancel(await self._require_job(job_id))
+
+    async def _cancel(self, job: Job) -> Job:
         jid = str(job.id)
         cancel_event = self._cancel_events.get(jid)
         if cancel_event is not None:
@@ -266,11 +337,7 @@ class JobManager:
     async def _worker_loop(self) -> None:
         while True:
             job_id = await self._queue.get()
-            self._queued_ids.discard(job_id)
             try:
-                job = await self.repo.get_job(job_id)
-                if job is None or job.status in ("canceled", "completed"):
-                    continue
                 await self._run_job(job_id)
             except asyncio.CancelledError:
                 raise
@@ -293,39 +360,40 @@ class JobManager:
                 self._queue.task_done()
 
     async def _run_job(self, job_id: str) -> None:
-        job = await self.repo.get_job(job_id)
-        if job is None:
-            return
-        if job.status != "queued":
-            return
         cancel_event = asyncio.Event()
-        self._cancel_events[job_id] = cancel_event
-        self._active_job_id = job_id
         try:
-            started_at = job.started_at or utcnow()
-            await self.repo.update_job(
-                job_id,
-                status="running",
-                started_at=started_at,
-                finished_at=None,
-                error=None,
-            )
+            async with self._transition_lock:
+                self._queued_ids.discard(job_id)
+                job = await self.repo.get_job(job_id)
+                if job is None or job.status != "queued":
+                    return
+                self._cancel_events[job_id] = cancel_event
+                self._active_job_id = job_id
+                started_at = job.started_at or utcnow()
+                await self.repo.update_job(
+                    job_id,
+                    status="running",
+                    started_at=started_at,
+                    finished_at=None,
+                    error=None,
+                )
             job.status = "running"
             job.started_at = started_at
             job.finished_at = None
             job.error = None
             self._publish_job(job)
+            planned_videos = job.planned_videos
             await self._log(
                 job_id,
                 "info",
-                f"Starting job for «{job.course_title}» — {len(job.videos)} videos",
+                f"Starting job for «{job.course_title}» — {len(planned_videos)} videos",
             )
 
             try:
                 course_ref = parse_course_ref(job.course_url)
             except ExtractionError:
                 course_ref = None
-            for video in job.videos:
+            for video in planned_videos:
                 if cancel_event.is_set():
                     break
                 await self._process_video(job, video, cancel_event, course_ref=course_ref)
@@ -337,7 +405,7 @@ class JobManager:
                 job.finished_at = finished_at
                 await self._log(job_id, "warning", "Job canceled")
             else:
-                failed = [v for v in job.videos if v.status == "failed"]
+                failed = [v for v in planned_videos if v.status == "failed"]
                 status = "failed" if failed else "completed"
                 error_text = f"{len(failed)} video(s) failed" if failed else None
                 await self.repo.update_job(

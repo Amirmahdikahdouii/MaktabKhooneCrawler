@@ -15,12 +15,16 @@ const {
   selecting,
   creating,
   actionPending,
+  exporting,
   errorMessage,
   init,
   selectJob,
   submitJob,
   resumeSelected,
+  startSelected,
   cancelSelected,
+  removeCourse,
+  exportSelected,
   dismissError,
 } = useJobs()
 
@@ -51,16 +55,22 @@ onMounted(() => {
             :jobs="jobs"
             :selected-id="selectedId"
             :loading="loadingJobs"
+            :action-pending="actionPending"
             @select="selectJob"
+            @remove="removeCourse"
           />
 
           <div class="min-w-0">
             <JobPanel
               v-if="detail"
+              :key="detail.id"
               :job="detail"
               :action-pending="actionPending"
+              :exporting="exporting"
               @resume="resumeSelected"
+              @start="startSelected"
               @cancel="cancelSelected"
+              @export-links="exportSelected"
             />
 
             <div
@@ -97,7 +107,7 @@ onMounted(() => {
               </div>
               <h3 class="mt-4 text-base font-bold text-white">آماده دانلود</h3>
               <p class="mt-2 max-w-sm text-xs leading-6 text-slate-400">
-                لینک دوره‌ات را در کادر بالا وارد کن تا دانلود شروع شود. می‌توانی وضعیت زنده
+                لینک دوره‌ات را در کادر بالا وارد کن تا فهرست ویدیوها نمایش داده شود. می‌توانی وضعیت زنده
                 هر ویدیو، سرعت، حجم و گزارش‌ها را همین‌جا دنبال کنی.
               </p>
             </div>

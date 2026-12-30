@@ -6,9 +6,10 @@ defineProps<{
   jobs: JobSummary[]
   selectedId: string | null
   loading: boolean
+  actionPending: boolean
 }>()
 
-const emit = defineEmits<{ select: [jobId: string] }>()
+const emit = defineEmits<{ select: [jobId: string]; remove: [jobId: string] }>()
 </script>
 
 <template>
@@ -29,7 +30,7 @@ const emit = defineEmits<{ select: [jobId: string] }>()
             <path d="M4 6h16M4 12h16M4 18h10" />
           </svg>
         </span>
-        <h3 class="text-sm font-bold text-white">دانلودها</h3>
+        <h3 class="text-sm font-bold text-white">دوره‌ها</h3>
       </div>
       <span
         class="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[11px] font-medium text-slate-300"
@@ -61,16 +62,15 @@ const emit = defineEmits<{ select: [jobId: string] }>()
           <path d="M9 10h6M9 14h4" />
         </svg>
       </div>
-      <p class="mt-3 text-sm font-medium text-slate-300">هنوز دانلودی ثبت نشده</p>
+      <p class="mt-3 text-sm font-medium text-slate-300">هنوز دوره‌ای ثبت نشده</p>
       <p class="mt-1 text-xs leading-6 text-slate-500">
-        لینک دوره را در بالا وارد کن تا اولین دانلود شروع شود.
+        لینک دوره را در بالا وارد کن تا فهرست ویدیوهای آن نمایش داده شود.
       </p>
     </div>
 
     <div v-else class="scroll-thin -mx-1 flex max-h-[540px] flex-col gap-2 overflow-y-auto px-1">
+      <div v-for="job in jobs" :key="job.id" class="pb-1">
       <button
-        v-for="job in jobs"
-        :key="job.id"
         type="button"
         class="group relative w-full overflow-hidden rounded-2xl border p-3.5 text-right transition"
         :class="
@@ -130,6 +130,17 @@ const emit = defineEmits<{ select: [jobId: string] }>()
           </span>
         </div>
       </button>
+      <button
+        v-if="!['queued', 'running'].includes(job.status)"
+        type="button"
+        class="mt-1 rounded-lg px-3 py-1.5 text-xs text-rose-300 hover:bg-rose-500/10 disabled:opacity-50"
+        :disabled="actionPending"
+        :aria-label="`حذف دوره: ${job.course_title}`"
+        @click="emit('remove', job.id)"
+      >
+        حذف دوره
+      </button>
+      </div>
     </div>
   </aside>
 </template>

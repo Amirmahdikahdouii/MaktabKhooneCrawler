@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import inspect, select, update
+from sqlalchemy import delete, inspect, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from maktabkhoone_downloader.db.models import Base, Job, LogLine, VideoItem
@@ -42,9 +42,14 @@ class JobRepository:
                 }
             )
             if "error_code" not in columns:
-                await conn.exec_driver_sql(
-                    "ALTER TABLE videos ADD COLUMN error_code VARCHAR(64)"
-                )
+                await conn.exec_driver_sql("ALTER TABLE videos ADD COLUMN error_code VARCHAR(64)")
+            job_columns = await conn.run_sync(
+                lambda sync_conn: {
+                    column["name"] for column in inspect(sync_conn).get_columns("jobs")
+                }
+            )
+            if "download_video_ids" not in job_columns:
+                await conn.exec_driver_sql("ALTER TABLE jobs ADD COLUMN download_video_ids JSON")
 
     async def mark_interrupted(self) -> None:
         """Mark leftover active jobs as interrupted on app startup."""
@@ -87,17 +92,12 @@ class JobRepository:
             result = await session.execute(select(Job).order_by(Job.created_at.desc()).limit(limit))
             return list(result.scalars().all())
 
-    async def find_unfinished_job(self, course_id: int) -> Job | None:
+    async def find_job_for_course(self, course_id: int, *, include_completed: bool) -> Job | None:
+        query = select(Job).where(Job.course_id == course_id)
+        if not include_completed:
+            query = query.where(Job.status != "completed")
         async with self.session_factory() as session:
-            result = await session.execute(
-                select(Job)
-                .where(
-                    Job.course_id == course_id,
-                    Job.status.in_(("queued", "running", "interrupted", "failed", "canceled")),
-                )
-                .order_by(Job.created_at.desc())
-                .limit(1)
-            )
+            result = await session.execute(query.order_by(Job.created_at.desc()).limit(1))
             return result.scalar_one_or_none()
 
     async def get_logs(self, job_id: uuid.UUID | str, limit: int = 500) -> list[LogLine]:
@@ -114,6 +114,13 @@ class JobRepository:
             lines = list(result.scalars().all())
         lines.reverse()
         return lines
+
+    async def delete_job(self, job_id: uuid.UUID) -> None:
+        async with self.session_factory() as session:
+            await session.execute(delete(LogLine).where(LogLine.job_id == job_id))
+            await session.execute(delete(VideoItem).where(VideoItem.job_id == job_id))
+            await session.execute(delete(Job).where(Job.id == job_id))
+            await session.commit()
 
     async def add_log(
         self,
@@ -155,7 +162,9 @@ class JobRepository:
             )
             await session.commit()
 
-    async def reset_job_for_resume(self, job_id: uuid.UUID | str, *, force: bool = False) -> None:
+    async def queue_job(
+        self, job_id: uuid.UUID | str, *, force: bool = False, video_ids: list[int] | None = None
+    ) -> None:
         parsed = _as_uuid(job_id)
         if parsed is None:
             return
@@ -163,17 +172,13 @@ class JobRepository:
         resettable = ["downloading", "assembling", "failed", "canceled"]
         if force:
             resettable.append("skipped")
+        job_fields = dict(status="queued", error=None, finished_at=None, updated_at=now)
+        if video_ids is not None:
+            job_fields.update(download_video_ids=video_ids, started_at=None)
+            if force:
+                resettable.append("done")
         async with self.session_factory() as session:
-            await session.execute(
-                update(Job)
-                .where(Job.id == parsed)
-                .values(
-                    status="queued",
-                    error=None,
-                    finished_at=None,
-                    updated_at=now,
-                )
-            )
+            await session.execute(update(Job).where(Job.id == parsed).values(**job_fields))
             await session.execute(
                 update(VideoItem)
                 .where(

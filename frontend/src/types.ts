@@ -37,6 +37,7 @@ export interface JobSummary {
   output_dir: string
   status: string
   force: boolean
+  download_video_ids: number[] | null
   error: string | null
   total_videos: number
   downloaded_videos: number
@@ -64,4 +65,12 @@ export interface JobDetail extends JobSummary {
 export interface CreateJobPayload {
   course_url: string
   force?: boolean
+}
+
+export interface VideoLink {
+  id: number
+  title: string
+  chapter: string
+  kind: string
+  url: string
 }

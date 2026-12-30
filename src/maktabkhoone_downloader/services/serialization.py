@@ -37,7 +37,7 @@ def video_dict(video: VideoItem) -> dict[str, Any]:
 
 
 def job_dict(job: Job, *, include_videos: bool = False) -> dict[str, Any]:
-    videos = list(job.videos or [])
+    videos = job.planned_videos
     total = len(videos)
     done = sum(1 for v in videos if v.status == "done")
     skipped = sum(1 for v in videos if v.status == "skipped")
@@ -57,6 +57,7 @@ def job_dict(job: Job, *, include_videos: bool = False) -> dict[str, Any]:
         "output_dir": job.output_dir,
         "status": job.status,
         "force": bool(job.force),
+        "download_video_ids": job.download_video_ids,
         "error": job.error,
         "total_videos": total,
         "downloaded_videos": done,
@@ -76,7 +77,7 @@ def job_dict(job: Job, *, include_videos: bool = False) -> dict[str, Any]:
         "updated_at": _iso(job.updated_at),
     }
     if include_videos:
-        payload["videos"] = [video_dict(video) for video in videos]
+        payload["videos"] = [video_dict(video) for video in job.videos]
     return payload
 
 

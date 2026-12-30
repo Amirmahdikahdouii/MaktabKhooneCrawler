@@ -19,9 +19,45 @@ import type { JobDetail, VideoItem } from '../types'
 const props = defineProps<{
   job: JobDetail
   actionPending: boolean
+  exporting: boolean
 }>()
 
-const emit = defineEmits<{ resume: []; cancel: [] }>()
+const emit = defineEmits<{
+  resume: []; cancel: []; start: [videoIds: number[]]; exportLinks: [videoId?: number]
+}>()
+
+const chosen = ref<number[]>([])
+const dragging = ref<number | null>(null)
+const byId = computed(() => new Map(props.job.videos.map((video) => [video.id, video])))
+const plan = computed(() => chosen.value.map((id) => byId.value.get(id)!))
+const chosenSet = computed(() => new Set(chosen.value))
+const ranks = computed(() => new Map(props.job.download_video_ids?.map((id, index) => [id, index + 1])))
+
+function toggleVideo(id: number) {
+  chosen.value = chosenSet.value.has(id) ? chosen.value.filter((item) => item !== id) : [...chosen.value, id]
+}
+
+function moveVideo(fromId: number, toId: number) {
+  const from = chosen.value.indexOf(fromId)
+  const to = chosen.value.indexOf(toId)
+  if (from < 0 || to < 0 || from === to || props.actionPending) return
+  const next = [...chosen.value]
+  next.splice(from, 1)
+  next.splice(to, 0, fromId)
+  chosen.value = next
+}
+
+function dragStart(event: DragEvent, id: number) {
+  if (props.actionPending) return event.preventDefault()
+  dragging.value = id
+  event.dataTransfer?.setData('text/plain', String(id))
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
+}
+
+function dropVideo(id: number) {
+  if (dragging.value !== null) moveVideo(dragging.value, id)
+  dragging.value = null
+}
 
 const logsOpen = ref(true)
 const logsBox = ref<HTMLElement | null>(null)
@@ -32,6 +68,9 @@ const canResume = computed(() =>
   ['interrupted', 'failed', 'canceled'].includes(props.job.status),
 )
 const isActive = computed(() => ['running', 'queued'].includes(props.job.status))
+watch(isActive, (active) => {
+  if (active) chosen.value = []
+})
 const progressWidth = computed(() => {
   const value = Math.max(0, Math.min(100, props.job.progress || 0))
   if (value === 0 && isActive.value) return 2
@@ -153,7 +192,15 @@ function toggleLogs() {
           </p>
         </div>
 
-        <div class="flex shrink-0 items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            class="rounded-xl border border-white/10 px-3 py-2 text-xs text-indigo-200 hover:bg-white/10 disabled:opacity-50"
+            :disabled="exporting"
+            @click="emit('exportLinks')"
+          >
+            {{ exporting ? 'در حال دریافت لینک‌ها…' : 'خروجی همه لینک‌ها' }}
+          </button>
           <button
             v-if="canCancel"
             type="button"
@@ -242,7 +289,7 @@ function toggleLogs() {
         <span>{{ job.error }}</span>
       </div>
 
-      <div class="mt-6">
+      <div v-if="job.status !== 'ready'" class="mt-6">
         <div class="mb-2 flex items-end justify-between gap-3">
           <div>
             <p class="text-sm font-bold text-slate-100">پیشرفت کلی</p>
@@ -267,7 +314,7 @@ function toggleLogs() {
         </div>
       </div>
 
-      <div class="mt-6 grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <div v-if="job.status !== 'ready'" class="mt-6 grid grid-cols-2 gap-3 xl:grid-cols-4">
         <div class="glass-soft rounded-2xl px-4 py-3.5">
           <p class="text-[11px] text-slate-400">ویدیوهای آماده</p>
           <p class="mt-1.5 text-lg font-extrabold text-white">
@@ -316,6 +363,37 @@ function toggleLogs() {
     </div>
 
     <div class="relative px-5 py-5 sm:px-6">
+      <fieldset v-if="!isActive" :disabled="actionPending" class="mb-5 rounded-2xl border border-indigo-400/20 bg-indigo-500/5 p-4">
+        <legend class="px-2 text-sm font-bold text-indigo-100">برنامه دانلود</legend>
+        <p class="mb-3 text-xs leading-6 text-slate-300">
+          ویدیوها را از فهرست پایین انتخاب کن. برای تغییر ترتیب، آن‌ها را بکش و رها کن یا از دکمه‌های بالا و پایین استفاده کن.
+        </p>
+        <ol v-if="plan.length" role="list" aria-label="ترتیب دانلود" class="mb-3 space-y-1.5">
+          <li
+            v-for="(video, index) in plan"
+            :key="video.id"
+            draggable="true"
+            class="flex flex-wrap items-center gap-2 rounded-lg border border-white/10 bg-slate-950/50 px-2 py-1.5 text-xs"
+            :class="dragging === video.id ? 'opacity-50' : 'cursor-grab'"
+            @dragstart="dragStart($event, video.id)"
+            @dragend="dragging = null"
+            @dragover.prevent
+            @drop.prevent="dropVideo(video.id)"
+          >
+            <span aria-hidden="true" class="text-indigo-300">⠿ {{ faNumber(index + 1, 0) }}</span>
+            <span class="min-w-0 flex-1 break-words">{{ video.lesson_title }} <span class="text-slate-400">· {{ video.chapter_title }}</span></span>
+            <button type="button" :disabled="index === 0" :aria-label="`بالاتر: ${video.lesson_title}`" class="px-2 py-1 text-indigo-200 disabled:opacity-30" @click="moveVideo(video.id, chosen[index - 1])">↑</button>
+            <button type="button" :disabled="index === plan.length - 1" :aria-label="`پایین‌تر: ${video.lesson_title}`" class="px-2 py-1 text-indigo-200 disabled:opacity-30" @click="moveVideo(video.id, chosen[index + 1])">↓</button>
+          </li>
+        </ol>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" class="btn-primary rounded-xl px-4 py-2 text-xs font-bold text-white disabled:opacity-50" :disabled="!plan.length" @click="emit('start', [...chosen])">
+            دانلود ویدیوهای انتخاب‌شده
+          </button>
+          <button type="button" class="rounded-lg px-2 py-2 text-xs text-indigo-200 hover:bg-white/10" @click="chosen = [...chosen, ...job.videos.filter(video => !chosenSet.has(video.id)).map(video => video.id)]">انتخاب همه</button>
+          <button v-if="plan.length" type="button" class="rounded-lg px-2 py-2 text-xs text-slate-300 hover:bg-white/10" @click="chosen = []">پاک کردن انتخاب‌ها</button>
+        </div>
+      </fieldset>
       <div class="mb-3 flex items-center justify-between">
         <h3 class="text-sm font-bold text-white">ویدیوهای دوره</h3>
         <span class="text-[11px] text-slate-500">
@@ -352,6 +430,15 @@ function toggleLogs() {
           <ul class="divide-y divide-white/[0.05]">
             <li v-for="video in group.videos" :key="video.id" class="px-4 py-3.5">
               <div class="flex items-start gap-3">
+                <input
+                  v-if="!isActive"
+                  type="checkbox"
+                  class="mt-1.5 h-4 w-4 shrink-0 accent-indigo-500"
+                  :aria-label="video.lesson_title"
+                  :checked="chosenSet.has(video.id)"
+                  :disabled="actionPending"
+                  @change="toggleVideo(video.id)"
+                />
                 <span
                   class="mt-1.5 h-2 w-2 shrink-0 rounded-full"
                   :class="videoStatusMeta(video.status).dot"
@@ -370,6 +457,8 @@ function toggleLogs() {
                   </div>
 
                   <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
+                    <span v-if="ranks.has(video.id)">نوبت {{ faNumber(ranks.get(video.id)!, 0) }}</span>
+                    <button type="button" class="rounded px-1 py-1 text-indigo-200 hover:bg-white/10 disabled:opacity-50" :aria-label="`خروجی لینک: ${video.lesson_title}`" :disabled="exporting" @click="emit('exportLinks', video.id)">خروجی لینک</button>
                     <span class="inline-flex items-center gap-1">
                       <svg
                         class="h-3 w-3"

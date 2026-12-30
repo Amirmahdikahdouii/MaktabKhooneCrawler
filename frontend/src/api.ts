@@ -1,5 +1,5 @@
 import { translateError } from './errors'
-import type { CreateJobPayload, JobDetail, JobSummary } from './types'
+import type { CreateJobPayload, JobDetail, JobSummary, VideoLink } from './types'
 
 async function parseError(response: Response): Promise<string> {
   try {
@@ -35,7 +35,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     throw new Error(await parseError(response))
   }
-  return (await response.json()) as T
+  return (response.status === 204 ? undefined : await response.json()) as T
 }
 
 export async function fetchJobs(): Promise<JobSummary[]> {
@@ -48,10 +48,26 @@ export async function fetchJob(jobId: string): Promise<JobDetail> {
 }
 
 export async function createJob(payload: CreateJobPayload): Promise<JobDetail> {
-  return request<JobDetail>('/api/jobs', {
+  return request<JobDetail>('/api/jobs/extract', {
     method: 'POST',
     body: JSON.stringify(payload),
   })
+}
+
+export function startJob(jobId: string, videoIds: number[]): Promise<JobDetail> {
+  return request<JobDetail>(`/api/jobs/${jobId}/start`, {
+    method: 'POST',
+    body: JSON.stringify({ video_ids: videoIds }),
+  })
+}
+
+export function deleteJob(jobId: string): Promise<void> {
+  return request<void>(`/api/jobs/${jobId}`, { method: 'DELETE' })
+}
+
+export function fetchVideoLinks(jobId: string, videoId?: number): Promise<{ videos: VideoLink[] }> {
+  const query = videoId === undefined ? '' : `?video_id=${videoId}`
+  return request(`/api/jobs/${jobId}/links${query}`)
 }
 
 export async function resumeJob(jobId: string): Promise<JobDetail> {
