@@ -186,6 +186,7 @@ def course_to_outline(data: dict[str, Any]) -> CourseOutline:
         title=title,
         chapters=chapters,
         skipped_units=skipped_units,
+        enrolled=bool(data.get("_auto_enrolled")),
     )
 
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import type { CreateJobPayload } from '../types'
 
 defineProps<{ loading: boolean }>()
@@ -11,6 +11,10 @@ const courseUrl = ref('')
 const force = ref(false)
 const showAdvanced = ref(false)
 const localError = ref<string | null>(null)
+const showGuide = ref(false)
+const guideTrigger = ref<HTMLElement | null>(null)
+const guidePopover = ref<HTMLElement | null>(null)
+const guideVideo = ref<HTMLVideoElement | null>(null)
 
 function submit() {
   const value = courseUrl.value.trim()
@@ -24,6 +28,38 @@ function submit() {
     force: force.value,
   })
 }
+
+function replayGuide() {
+  const video = guideVideo.value
+  if (!video) return
+  video.currentTime = 0
+  void video.play()
+}
+
+function onDocumentClick(event: MouseEvent) {
+  if (!showGuide.value) return
+  const target = event.target as Node | null
+  if (!target) return
+  if (guideTrigger.value?.contains(target) || guidePopover.value?.contains(target)) return
+  showGuide.value = false
+}
+
+function onDocumentKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && showGuide.value) {
+    showGuide.value = false
+    guideTrigger.value?.focus()
+  }
+}
+
+onMounted(() => {
+  document.addEventListener('click', onDocumentClick)
+  document.addEventListener('keydown', onDocumentKeydown)
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onDocumentClick)
+  document.removeEventListener('keydown', onDocumentKeydown)
+})
 </script>
 
 <template>
@@ -53,7 +89,7 @@ function submit() {
         خواستی دانلود را از همان‌جا که متوقف شده ادامه بده.
       </p>
 
-      <form class="mt-7" @submit.prevent="submit">
+      <form class="relative mt-7" @submit.prevent="submit">
         <div
           class="flex flex-col gap-2 rounded-2xl border border-white/10 bg-slate-950/60 p-2 shadow-inner shadow-black/40 transition focus-within:border-indigo-400/50 focus-within:ring-2 focus-within:ring-indigo-500/20 sm:flex-row sm:items-center"
         >
@@ -83,6 +119,31 @@ function submit() {
               class="h-12 w-full bg-transparent text-left text-sm text-slate-100 outline-none placeholder:text-slate-500 sm:text-[15px]"
               :disabled="loading"
             />
+            <button
+              ref="guideTrigger"
+              type="button"
+              class="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-slate-300 transition hover:border-indigo-400/40 hover:bg-indigo-500/10 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-300"
+              aria-label="راهنمای کپی لینک دوره"
+              aria-controls="course-link-guide"
+              :aria-expanded="showGuide"
+              title="راهنمای کپی لینک دوره"
+              @click="showGuide = !showGuide"
+            >
+              <svg
+                class="h-4 w-4"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="9" />
+                <path d="M9.8 9.2a2.4 2.4 0 1 1 3.8 1.9c-.9.6-1.6 1.1-1.6 2.4" />
+                <path d="M12 16.8h.01" />
+              </svg>
+            </button>
           </div>
           <button
             type="submit"
@@ -117,6 +178,71 @@ function submit() {
             {{ loading ? 'در حال بررسی دوره…' : 'شروع دانلود' }}
           </button>
         </div>
+
+        <Transition
+          enter-active-class="transition duration-200 ease-out"
+          enter-from-class="translate-y-1 opacity-0"
+          leave-active-class="transition duration-150 ease-in"
+          leave-to-class="translate-y-1 opacity-0"
+        >
+          <div
+            v-if="showGuide"
+            id="course-link-guide"
+            ref="guidePopover"
+            role="dialog"
+            aria-label="راهنمای کپی لینک دوره"
+            class="absolute left-1/2 top-full z-30 mt-3 w-[min(92vw,640px)] -translate-x-1/2 rounded-2xl border border-indigo-400/20 bg-[#0a1020]/98 p-4 text-right shadow-2xl shadow-black/60 backdrop-blur-xl"
+          >
+            <div class="overflow-hidden rounded-xl border border-white/10 bg-black/50">
+              <video
+                ref="guideVideo"
+                src="/guides/copy-course-link.mp4"
+                autoplay
+                muted
+                loop
+                playsinline
+                class="aspect-video w-full"
+              ></video>
+            </div>
+            <div class="mt-3 flex items-center justify-between gap-3">
+              <p class="text-sm font-bold text-white">کپی لینک درست دوره</p>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[11px] text-slate-300 transition hover:border-indigo-400/40 hover:text-white"
+                @click="replayGuide"
+              >
+                <svg
+                  class="h-3.5 w-3.5"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M3 12a9 9 0 1 0 3-6.7" />
+                  <path d="M3 5v4h4" />
+                </svg>
+                پخش دوباره
+              </button>
+            </div>
+            <ol class="mt-3 space-y-2 text-xs leading-6 text-slate-300">
+              <li>۱. صفحه دوره را در مکتب‌خونه باز کنید.</li>
+              <li>۲. آدرس کامل صفحه را از نوار آدرس مرورگر کپی کنید.</li>
+              <li>
+                ۳. لینک باید به شکل زیر باشد و به <span dir="ltr" class="font-mono text-cyan-200">mk</span> و
+                شماره دوره ختم شود:
+              </li>
+            </ol>
+            <p
+              dir="ltr"
+              class="mt-2 overflow-x-auto rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-left font-mono text-[11px] text-cyan-200"
+            >
+              https://maktabkhooneh.org/course/course-name-mk1234/
+            </p>
+          </div>
+        </Transition>
 
         <p v-if="localError" class="mt-2 text-xs text-rose-300">{{ localError }}</p>
 

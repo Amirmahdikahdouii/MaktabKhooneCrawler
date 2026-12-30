@@ -1,5 +1,6 @@
 import { onBeforeUnmount, ref } from 'vue'
 import { cancelJob, createJob, fetchJob, fetchJobs, resumeJob } from '../api'
+import { translateError } from '../errors'
 import type { CreateJobPayload, JobDetail, JobSummary, LogLine, VideoItem } from '../types'
 
 function messageOf(error: unknown): string {
@@ -105,6 +106,14 @@ export function useJobs() {
     source.addEventListener('log', (event) => {
       const data = JSON.parse((event as MessageEvent).data) as LogLine
       appendLog(data)
+    })
+    source.addEventListener('alert', (event) => {
+      if (selectedId.value !== jobId) return
+      const data = JSON.parse((event as MessageEvent).data) as {
+        code?: string
+        message?: string
+      }
+      showError(translateError(data.code, data.message || 'خطای ناشناخته'))
     })
     source.onerror = () => {
       // EventSource reconnects automatically; the next snapshot restores state.

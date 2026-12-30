@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import inspect, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from maktabkhoone_downloader.db.models import Base, Job, LogLine, VideoItem
@@ -36,6 +36,15 @@ class JobRepository:
     async def create_schema(self) -> None:
         async with self.engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            columns = await conn.run_sync(
+                lambda sync_conn: {
+                    column["name"] for column in inspect(sync_conn).get_columns("videos")
+                }
+            )
+            if "error_code" not in columns:
+                await conn.exec_driver_sql(
+                    "ALTER TABLE videos ADD COLUMN error_code VARCHAR(64)"
+                )
 
     async def mark_interrupted(self) -> None:
         """Mark leftover active jobs as interrupted on app startup."""
@@ -175,6 +184,7 @@ class JobRepository:
                     status="pending",
                     speed_bps=None,
                     error=None,
+                    error_code=None,
                     progress=0.0,
                     updated_at=now,
                 )

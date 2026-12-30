@@ -1,14 +1,17 @@
+import { translateError } from './errors'
 import type { CreateJobPayload, JobDetail, JobSummary } from './types'
 
 async function parseError(response: Response): Promise<string> {
   try {
     const data = await response.json()
-    if (typeof data?.detail === 'string') return data.detail
+    const code = typeof data?.code === 'string' ? data.code : undefined
+    if (typeof data?.detail === 'string') return translateError(code, data.detail)
     if (Array.isArray(data?.detail)) {
-      return data.detail
+      const message = data.detail
         .map((item: { msg?: string }) => item.msg || '')
         .filter(Boolean)
         .join('، ')
+      return translateError(code, message)
     }
   } catch {
     // ignore non-JSON bodies

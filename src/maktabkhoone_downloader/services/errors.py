@@ -1,8 +1,14 @@
 """Typed errors raised by the downloader services."""
 
+COURSE_ACCESS_DENIED = "course_access_denied"
+ENROLLMENT_FAILED = "enrollment_failed"
+COURSE_SLUG_REQUIRED = "course_slug_required"
+
 
 class MaktabKhooneError(Exception):
     """Base class for all application errors."""
+
+    code: str | None = None
 
 
 class AuthError(MaktabKhooneError):
@@ -23,6 +29,20 @@ class CourseNotFoundError(ExtractionError):
 
 class CourseAccessError(ExtractionError):
     """The logged-in account cannot access the requested course."""
+
+    code = COURSE_ACCESS_DENIED
+
+
+class EnrollmentError(CourseAccessError):
+    """Automatic enrollment failed or access is still denied after enrollment."""
+
+    code = ENROLLMENT_FAILED
+
+
+class CourseSlugRequiredError(CourseAccessError):
+    """Automatic enrollment needs the course slug from the full course URL."""
+
+    code = COURSE_SLUG_REQUIRED
 
 
 class StreamError(MaktabKhooneError):

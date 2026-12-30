@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
@@ -44,22 +45,30 @@ def get_events(request: Request) -> EventBus:
     return request.app.state.events
 
 
-def _to_http_error(exc: Exception) -> HTTPException:
+def _to_error_response(exc: Exception) -> JSONResponse:
     if isinstance(exc, JobNotFoundError):
-        return HTTPException(status_code=404, detail=str(exc))
-    if isinstance(exc, AuthError):
-        return HTTPException(status_code=401, detail=str(exc))
-    if isinstance(exc, CourseNotFoundError):
-        return HTTPException(status_code=404, detail=str(exc))
-    if isinstance(exc, CourseAccessError):
-        return HTTPException(status_code=403, detail=str(exc))
-    if isinstance(exc, JobConflictError):
-        return HTTPException(status_code=409, detail=str(exc))
-    if isinstance(exc, ExtractionError):
-        return HTTPException(status_code=400, detail=str(exc))
-    if isinstance(exc, MaktabKhooneError):
-        return HTTPException(status_code=502, detail=str(exc))
-    return HTTPException(status_code=500, detail="Unexpected server error")
+        status_code = 404
+    elif isinstance(exc, AuthError):
+        status_code = 401
+    elif isinstance(exc, CourseNotFoundError):
+        status_code = 404
+    elif isinstance(exc, CourseAccessError):
+        status_code = 403
+    elif isinstance(exc, JobConflictError):
+        status_code = 409
+    elif isinstance(exc, ExtractionError):
+        status_code = 400
+    elif isinstance(exc, MaktabKhooneError):
+        status_code = 502
+    else:
+        status_code = 500
+    content: dict[str, Any] = {
+        "detail": str(exc) if isinstance(exc, MaktabKhooneError) else "Unexpected server error"
+    }
+    code = getattr(exc, "code", None)
+    if isinstance(code, str) and code:
+        content["code"] = code
+    return JSONResponse(status_code=status_code, content=content)
 
 
 async def _detail(repo: JobRepository, job: Job) -> dict[str, Any]:
@@ -89,7 +98,7 @@ async def create_job(payload: CreateJobRequest, request: Request) -> dict[str, A
             force=payload.force,
         )
     except MaktabKhooneError as exc:
-        raise _to_http_error(exc) from exc
+        return _to_error_response(exc)
     refreshed = await repo.get_job(job.id)
     return await _detail(repo, refreshed or job)
 
@@ -141,7 +150,7 @@ async def resume_job(job_id: str, request: Request) -> dict[str, Any]:
     try:
         job = await manager.resume(job_id)
     except MaktabKhooneError as exc:
-        raise _to_http_error(exc) from exc
+        return _to_error_response(exc)
     refreshed = await repo.get_job(job.id)
     return await _detail(repo, refreshed or job)
 
@@ -153,6 +162,6 @@ async def cancel_job(job_id: str, request: Request) -> dict[str, Any]:
     try:
         job = await manager.cancel(job_id)
     except MaktabKhooneError as exc:
-        raise _to_http_error(exc) from exc
+        return _to_error_response(exc)
     refreshed = await repo.get_job(job.id)
     return await _detail(repo, refreshed or job)

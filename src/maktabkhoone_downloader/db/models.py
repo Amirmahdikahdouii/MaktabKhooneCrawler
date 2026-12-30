@@ -75,6 +75,7 @@ class VideoItem(Base):
     total_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     speed_bps: Mapped[float | None] = mapped_column(Float, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(

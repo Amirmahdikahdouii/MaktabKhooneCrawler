@@ -11,6 +11,8 @@ from maktabkhoone_downloader.services.auth import API_BASE, SITE_BASE, AuthServi
 from maktabkhoone_downloader.services.errors import (
     CourseAccessError,
     CourseNotFoundError,
+    CourseSlugRequiredError,
+    EnrollmentError,
     ExtractionError,
     StreamError,
 )
@@ -61,11 +63,54 @@ class MaktabKhooneClient:
             raise ExtractionError("Session was rejected after logging in again")
         return resp
 
+    async def enroll_course(self, ref: CourseRef) -> None:
+        """Enroll the logged-in account in a course via its slug endpoint."""
+        if not ref.course_slug:
+            raise CourseSlugRequiredError(
+                "Automatic enrollment requires the full course URL; paste the course page link "
+                "instead of only the numeric course id"
+            )
+        slug = quote(ref.course_slug, safe="")
+        url = f"{API_BASE}/courses/{slug}/enroll/"
+        session = await self.auth.get_session()
+        for attempt in range(2):
+            token = self.http.cookies.get("csrftoken") or ""
+            headers = self._headers()
+            headers["X-CSRFToken"] = token
+            headers["Referer"] = f"{SITE_BASE}/"
+            try:
+                response = await self.http.post(url, headers=headers)
+            except httpx.HTTPError as exc:
+                raise EnrollmentError(
+                    f"Automatic enrollment failed for course {ref.slug_id}: {exc}"
+                ) from exc
+            if response.status_code == 401 and attempt == 0:
+                session = await self.auth.refresh(rejected_token=session)
+                continue
+            if 200 <= response.status_code < 300:
+                return
+            raise EnrollmentError(
+                f"Automatic enrollment failed for course {ref.slug_id} "
+                f"(status {response.status_code})"
+            )
+        raise EnrollmentError(f"Automatic enrollment failed for course {ref.slug_id}")
+
     async def fetch_course(self, ref: CourseRef) -> dict[str, Any]:
         """Fetch the course outline and return a normalized payload."""
         data: dict[str, Any] | None = None
-        response = await self._get(f"{API_BASE}/lms/courses/{ref.slug_id}/outline/")
+        enrolled = False
+        outline_url = f"{API_BASE}/lms/courses/{ref.slug_id}/outline/"
+        response = await self._get(outline_url)
         if response.status_code == 403:
+            await self.enroll_course(ref)
+            enrolled = True
+            response = await self._get(outline_url)
+        if response.status_code == 403:
+            if enrolled:
+                raise EnrollmentError(
+                    f"Automatic enrollment succeeded for course {ref.slug_id}, "
+                    "but access is still denied"
+                )
             raise CourseAccessError("Your account does not have access to this course")
         if response.status_code == 200:
             try:
@@ -75,8 +120,18 @@ class MaktabKhooneClient:
             data = _normalize_outline(parsed)
         if data is None and ref.course_slug:
             slug = quote(ref.course_slug, safe="")
-            fallback = await self._get(f"{API_BASE}/courses/{slug}/chapters/")
+            fallback_url = f"{API_BASE}/courses/{slug}/chapters/"
+            fallback = await self._get(fallback_url)
+            if fallback.status_code == 403 and not enrolled:
+                await self.enroll_course(ref)
+                enrolled = True
+                fallback = await self._get(fallback_url)
             if fallback.status_code == 403:
+                if enrolled:
+                    raise EnrollmentError(
+                        f"Automatic enrollment succeeded for course {ref.slug_id}, "
+                        "but access is still denied"
+                    )
                 raise CourseAccessError("Your account does not have access to this course")
             if fallback.status_code == 200:
                 try:
@@ -88,6 +143,8 @@ class MaktabKhooneClient:
             raise CourseNotFoundError(f"Course {ref.slug_id} was not found")
 
         data.setdefault("id", ref.slug_id)
+        if enrolled:
+            data["_auto_enrolled"] = True
         if not data.get("title"):
             data["title"] = await self._fetch_title(ref)
         if not isinstance(data.get("chapters"), list):
@@ -115,10 +172,26 @@ class MaktabKhooneClient:
             )
         return f"course-{ref.slug_id}"
 
-    async def fetch_video_url(self, unit_id: int) -> StreamInfo:
+    async def fetch_video_url(
+        self,
+        unit_id: int,
+        *,
+        course_ref: CourseRef | None = None,
+    ) -> StreamInfo:
         """Resolve the best direct MP4 URL, falling back to a DASH/HLS manifest."""
-        response = await self._get(f"{API_BASE}/lms/units/{unit_id}/video_url/")
+        video_url_endpoint = f"{API_BASE}/lms/units/{unit_id}/video_url/"
+        response = await self._get(video_url_endpoint)
+        enrolled = False
+        if response.status_code == 403 and course_ref is not None:
+            await self.enroll_course(course_ref)
+            enrolled = True
+            response = await self._get(video_url_endpoint)
         if response.status_code in (403, 404, 410):
+            if enrolled:
+                raise EnrollmentError(
+                    f"Automatic enrollment succeeded for course {course_ref.slug_id}, "
+                    f"but access to unit {unit_id} is still denied"
+                )
             raise StreamError(
                 f"Could not resolve video stream for unit {unit_id} (status {response.status_code})"
             )
@@ -132,10 +205,15 @@ class MaktabKhooneClient:
             raise StreamError("Stream response was not valid JSON") from exc
         urls = _pick_mp4_candidates(data)
         if urls:
-            return StreamInfo(kind="file", url=urls[0], fallback_urls=tuple(urls[1:]))
+            return StreamInfo(
+                kind="file",
+                url=urls[0],
+                fallback_urls=tuple(urls[1:]),
+                enrolled=enrolled,
+            )
         hls_url = _pick_hls(data)
         if hls_url:
-            return StreamInfo(kind="hls", url=hls_url)
+            return StreamInfo(kind="hls", url=hls_url, enrolled=enrolled)
 
         manifest = await self._get(
             f"{API_BASE}/lms/units/{unit_id}/dash-manifest/",
@@ -145,9 +223,9 @@ class MaktabKhooneClient:
             text = manifest.text.strip()
             manifest_url = f"{API_BASE}/lms/units/{unit_id}/dash-manifest/"
             if "#EXTM3U" in text:
-                return StreamInfo(kind="hls", url=manifest_url)
+                return StreamInfo(kind="hls", url=manifest_url, enrolled=enrolled)
             if "<MPD" in text or "<mpd" in text:
-                return StreamInfo(kind="dash", url=manifest_url)
+                return StreamInfo(kind="dash", url=manifest_url, enrolled=enrolled)
         raise StreamError(f"No stream link returned for unit {unit_id}")
 
 

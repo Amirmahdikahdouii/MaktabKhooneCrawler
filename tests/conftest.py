@@ -24,6 +24,8 @@ class FakeSite:
         }
         self.login_http_status = 200
         self.outline_status = 200
+        self.outline_statuses: dict[int, int] = {}
+        self.chapters_status: int | None = None
         self.outline: dict = {
             "id": 346,
             "title": "آموزش برنامه‌نویسی پایتون",
@@ -38,6 +40,13 @@ class FakeSite:
         self.valid_sessions: set[str] = set()
         self.video_gate: dict[str, bool] = {}
         self.requests: list[httpx.Request] = []
+        self.enrollment_required_ids: set[int] = set()
+        self.enrolled_ids: set[int] = set()
+        self.enroll_status = 200
+        self.enroll_response: dict | None = None
+        self.enroll_grants_access = True
+        self.unit_course_ids: dict[int, int] = {}
+        self.video_url_forbidden_ids: set[int] = set()
 
     def expire_sessions(self) -> None:
         self.valid_sessions.clear()
@@ -112,19 +121,45 @@ class FakeSite:
                     401,
                     json={"detail": "Authentication credentials were not provided."},
                 )
+        if path.startswith("/api/v1/courses/") and path.endswith("/enroll/"):
+            if self.enroll_status >= 400:
+                return httpx.Response(self.enroll_status, json={"detail": "enroll failed"})
+            parts = [part for part in path.split("/") if part]
+            slug = parts[3] if len(parts) > 3 else ""
+            if self.enroll_grants_access and "-mk" in slug:
+                suffix = slug.rsplit("-mk", 1)[1]
+                if suffix.isdigit():
+                    self.enrolled_ids.add(int(suffix))
+            return httpx.Response(
+                200,
+                json=self.enroll_response or {"status": "success"},
+            )
         if path.endswith("/outline/") or path.endswith("/chapters/"):
-            if self.outline_status != 200:
-                return httpx.Response(self.outline_status, json={"detail": "err"})
-            payload = self.outline
             if path.endswith("/outline/"):
                 parts = path.split("/")
                 slug_id = int(parts[parts.index("courses") + 1])
-                payload = self.outlines.get(slug_id, self.outline)
-            return httpx.Response(200, json=payload)
+            else:
+                parts = [part for part in path.split("/") if part]
+                slug = parts[3] if len(parts) > 3 else ""
+                suffix = slug.rsplit("-mk", 1)[1] if "-mk" in slug else ""
+                slug_id = int(suffix) if suffix.isdigit() else 0
+            if path.endswith("/outline/"):
+                status = self.outline_statuses.get(slug_id, self.outline_status)
+            else:
+                status = (
+                    self.chapters_status
+                    if self.chapters_status is not None
+                    else self.outline_status
+                )
+            if status != 200:
+                return httpx.Response(status, json={"detail": "err"})
+            if slug_id in self.enrollment_required_ids and slug_id not in self.enrolled_ids:
+                return httpx.Response(403, json={"detail": "not enrolled"})
+            return httpx.Response(200, json=self.outlines.get(slug_id, self.outline))
         if path.startswith("/api/v1/courses/") and path.endswith("/"):
             payload = self.outline
             parts = [part for part in path.split("/") if part]
-            slug = parts[2] if len(parts) > 2 else ""
+            slug = parts[3] if len(parts) > 3 else ""
             for candidate in self.outlines.values():
                 if slug == f"course-{candidate.get('id')}":
                     payload = candidate
@@ -139,6 +174,13 @@ class FakeSite:
             )
         if "/video_url/" in path:
             unit_id = int(path.split("/units/")[1].split("/")[0])
+            course_id = self.unit_course_ids.get(unit_id)
+            needs_enrollment = (
+                unit_id in self.video_url_forbidden_ids
+                or course_id in self.enrollment_required_ids
+            )
+            if needs_enrollment and (course_id is None or course_id not in self.enrolled_ids):
+                return httpx.Response(403, json={"detail": "not enrolled"})
             return httpx.Response(200, json=self.video_urls[unit_id])
         if "/dash-manifest/" in path:
             return httpx.Response(200, text="#EXTM3U\n#EXT-X-ENDLIST\n")

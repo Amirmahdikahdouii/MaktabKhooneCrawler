@@ -15,6 +15,7 @@ export interface VideoItem {
   total_bytes: number | null
   speed_bps: number | null
   error: string | null
+  error_code: string | null
   created_at: string | null
   updated_at: string | null
 }

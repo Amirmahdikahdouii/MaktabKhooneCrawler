@@ -34,6 +34,7 @@ class CourseOutline:
     title: str
     chapters: list[ChapterOutline] = field(default_factory=list)
     skipped_units: list[str] = field(default_factory=list)
+    enrolled: bool = False
 
     @property
     def videos(self) -> list[tuple[int, LessonOutline]]:
@@ -50,6 +51,7 @@ class StreamInfo:
     kind: Literal["file", "hls", "dash"]
     url: str
     fallback_urls: tuple[str, ...] = ()
+    enrolled: bool = False
 
 
 @dataclass(frozen=True)

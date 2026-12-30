@@ -30,6 +30,7 @@ def video_dict(video: VideoItem) -> dict[str, Any]:
         "total_bytes": video.total_bytes,
         "speed_bps": video.speed_bps,
         "error": video.error,
+        "error_code": video.error_code,
         "created_at": _iso(video.created_at),
         "updated_at": _iso(video.updated_at),
     }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import { translateError } from '../errors'
 import {
   faNumber,
   faPercent,
@@ -84,7 +85,7 @@ function videoSubtitle(video: VideoItem): string {
     return formatBytes(video.total_bytes || video.downloaded_bytes)
   }
   if (video.status === 'failed') {
-    return video.error || 'دانلود این ویدیو با خطا مواجه شد'
+    return translateError(video.error_code, video.error || 'دانلود این ویدیو با خطا مواجه شد')
   }
   if (video.status === 'canceled') return 'دانلود این ویدیو لغو شد'
   return 'در انتظار شروع'

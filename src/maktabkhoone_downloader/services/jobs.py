@@ -112,6 +112,12 @@ class JobManager:
                 force=force,
             )
             skipped = sum(1 for v in job.videos if v.status == "skipped")
+            if outline.enrolled:
+                await self._log(
+                    job.id,
+                    "info",
+                    f"Automatically enrolled in «{outline.title}»",
+                )
             message = f"Queued course «{outline.title}» — {len(job.videos)} videos"
             if skipped:
                 message += f" ({skipped} already on disk)"
@@ -311,10 +317,14 @@ class JobManager:
                 f"Starting job for «{job.course_title}» — {len(job.videos)} videos",
             )
 
+            try:
+                course_ref = parse_course_ref(job.course_url)
+            except ExtractionError:
+                course_ref = None
             for video in job.videos:
                 if cancel_event.is_set():
                     break
-                await self._process_video(job, video, cancel_event)
+                await self._process_video(job, video, cancel_event, course_ref=course_ref)
 
             finished_at = utcnow()
             if cancel_event.is_set():
@@ -354,6 +364,8 @@ class JobManager:
         job: Job,
         video: VideoItem,
         cancel_event: asyncio.Event,
+        *,
+        course_ref: Any = None,
     ) -> None:
         jid = str(job.id)
         try:
@@ -383,6 +395,7 @@ class JobManager:
                     total_bytes=size,
                     speed_bps=None,
                     error=None,
+                    error_code=None,
                 )
                 return
 
@@ -395,6 +408,7 @@ class JobManager:
                 total_bytes=None,
                 speed_bps=None,
                 error=None,
+                error_code=None,
             )
             await self._log(
                 jid,
@@ -403,7 +417,17 @@ class JobManager:
                 unit_id=video.unit_id,
             )
             try:
-                stream = await self.client.fetch_video_url(video.unit_id)
+                stream = await self.client.fetch_video_url(
+                    video.unit_id,
+                    course_ref=course_ref,
+                )
+                if stream.enrolled:
+                    await self._log(
+                        jid,
+                        "info",
+                        f"Automatically enrolled in «{job.course_title}»",
+                        unit_id=video.unit_id,
+                    )
 
                 async def on_progress(update: DownloadProgress) -> None:
                     await self._set_video(
@@ -454,6 +478,7 @@ class JobManager:
                 total_bytes=size,
                 speed_bps=None,
                 error=None,
+                error_code=None,
             )
             await self._log(
                 jid,
@@ -465,6 +490,8 @@ class JobManager:
             await self._set_video(job, video, status="canceled", speed_bps=None)
         except Exception as exc:  # noqa: BLE001 - recorded per video
             message = str(exc) or type(exc).__name__
+            code = getattr(exc, "code", None)
+            error_code = code if isinstance(code, str) and code else None
             logger.exception("Video failed: %s", video.lesson_title)
             await self._set_video(
                 job,
@@ -472,6 +499,7 @@ class JobManager:
                 status="failed",
                 speed_bps=None,
                 error=message,
+                error_code=error_code,
             )
             await self._log(
                 jid,
@@ -479,3 +507,9 @@ class JobManager:
                 f"Failed «{video.lesson_title}»: {message}",
                 unit_id=video.unit_id,
             )
+            if error_code:
+                self.events.publish(
+                    jid,
+                    "alert",
+                    {"code": error_code, "message": message},
+                )

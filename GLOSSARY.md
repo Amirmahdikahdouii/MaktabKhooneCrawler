@@ -32,6 +32,10 @@ _Avoid_: Login, token, API key
 An authenticated state with maktabkhooneh.org, obtained from **Credentials**, cached between runs, and renewed automatically when it is rejected.
 _Avoid_: Cookie, token, login
 
+**Enrollment**:
+The registration of the account behind a **Session** in a **Course**, required before the course's **Videos** can be accessed.
+_Avoid_: Signup, subscription, purchase
+
 **Download Job**:
 One persisted run that downloads the missing **Videos** of a single **Course**, together with its progress, per-Video state, and logs.
 _Avoid_: Task, batch, queue item
