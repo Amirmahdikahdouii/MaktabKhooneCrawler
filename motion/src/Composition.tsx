@@ -39,6 +39,8 @@ const clamp = {
   extrapolateLeft: "clamp" as const,
   extrapolateRight: "clamp" as const,
 };
+const EASE_OUT = Easing.bezier(0.16, 1, 0.3, 1);
+const EASE_SOFT = Easing.bezier(0.22, 1, 0.36, 1);
 
 const Backdrop: React.FC = () => {
   return (
@@ -72,7 +74,7 @@ const Caption: React.FC<{
   );
   const translateY = interpolate(frame, [0, 12], [14, 0], {
     ...clamp,
-    easing: Easing.bezier(0.16, 1, 0.3, 1),
+    easing: EASE_OUT,
   });
   return (
     <div
@@ -194,15 +196,15 @@ const BrowserFrame: React.FC<{
 }> = ({ frame, addressHighlight }) => {
   const opacity = interpolate(frame, [0, 18], [0, 1], {
     ...clamp,
-    easing: Easing.bezier(0.16, 1, 0.3, 1),
+    easing: EASE_OUT,
   });
   const scale = interpolate(frame, [0, 22], [0.94, 1], {
     ...clamp,
-    easing: Easing.bezier(0.16, 1, 0.3, 1),
+    easing: EASE_OUT,
   });
   const translateY = interpolate(frame, [0, 22], [24, 0], {
     ...clamp,
-    easing: Easing.bezier(0.16, 1, 0.3, 1),
+    easing: EASE_OUT,
   });
 
   return (
@@ -298,15 +300,15 @@ const SceneCopyUrl: React.FC = () => {
   const frame = useCurrentFrame();
   const panelOpacity = interpolate(frame, [0, 16], [0, 1], {
     ...clamp,
-    easing: Easing.bezier(0.16, 1, 0.3, 1),
+    easing: EASE_OUT,
   });
   const panelScale = interpolate(frame, [0, 20], [0.95, 1], {
     ...clamp,
-    easing: Easing.bezier(0.16, 1, 0.3, 1),
+    easing: EASE_OUT,
   });
   const selection = interpolate(frame, [28, 62], [0, 1], {
     ...clamp,
-    easing: Easing.bezier(0.22, 1, 0.36, 1),
+    easing: EASE_SOFT,
   });
   const keycapOpacity = interpolate(frame, [50, 64], [0, 1], clamp);
   const keycapScale = spring({
@@ -456,11 +458,11 @@ const SceneValidFormat: React.FC = () => {
   const frame = useCurrentFrame();
   const cardOpacity = interpolate(frame, [0, 18], [0, 1], {
     ...clamp,
-    easing: Easing.bezier(0.16, 1, 0.3, 1),
+    easing: EASE_OUT,
   });
   const cardTranslate = interpolate(frame, [0, 22], [26, 0], {
     ...clamp,
-    easing: Easing.bezier(0.16, 1, 0.3, 1),
+    easing: EASE_OUT,
   });
   const highlight = interpolate(
     frame,
@@ -611,15 +613,15 @@ const ScenePasteLink: React.FC = () => {
   const { fps } = useVideoConfig();
   const cardOpacity = interpolate(frame, [0, 18], [0, 1], {
     ...clamp,
-    easing: Easing.bezier(0.16, 1, 0.3, 1),
+    easing: EASE_OUT,
   });
   const cardTranslate = interpolate(frame, [0, 22], [24, 0], {
     ...clamp,
-    easing: Easing.bezier(0.16, 1, 0.3, 1),
+    easing: EASE_OUT,
   });
   const pasteProgress = interpolate(frame, [26, 72], [0, 1], {
     ...clamp,
-    easing: Easing.bezier(0.22, 1, 0.36, 1),
+    easing: EASE_SOFT,
   });
   const visibleChars = Math.round(COURSE_URL.length * pasteProgress);
   const shownUrl = COURSE_URL.slice(0, visibleChars);
@@ -796,7 +798,7 @@ const ScenePasteLink: React.FC = () => {
       </div>
       <Caption
         frame={frame}
-        duration={130}
+        duration={128}
         text="۴. همان لینک را در کادر دانلودر بچسبان و شروع کن."
       />
     </AbsoluteFill>

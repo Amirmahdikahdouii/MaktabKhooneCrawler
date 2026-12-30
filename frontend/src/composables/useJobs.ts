@@ -18,7 +18,7 @@ export function useJobs() {
   const actionPending = ref(false)
   const errorMessage = ref<string | null>(null)
 
-  let eventSource: EventSource | null = null
+  const eventSources = new Map<string, EventSource>()
   let errorTimer: ReturnType<typeof setTimeout> | null = null
 
   function showError(message: string) {
@@ -76,17 +76,34 @@ export function useJobs() {
     detail.value = { ...detail.value, logs }
   }
 
-  function closeEvents() {
-    if (eventSource) {
-      eventSource.close()
-      eventSource = null
+  function closeEvents(jobId?: string) {
+    if (jobId) {
+      const source = eventSources.get(jobId)
+      if (source) {
+        source.close()
+        eventSources.delete(jobId)
+      }
+      return
+    }
+    for (const source of eventSources.values()) source.close()
+    eventSources.clear()
+  }
+
+  function closeInactiveEvents() {
+    for (const [jobId, source] of eventSources) {
+      if (jobId === selectedId.value) continue
+      const job = jobs.value.find((item) => item.id === jobId)
+      if (!job || !['running', 'queued'].includes(job.status)) {
+        source.close()
+        eventSources.delete(jobId)
+      }
     }
   }
 
   function connectEvents(jobId: string) {
-    closeEvents()
+    if (eventSources.has(jobId)) return
     const source = new EventSource(`/api/jobs/${jobId}/events`)
-    eventSource = source
+    eventSources.set(jobId, source)
 
     source.addEventListener('snapshot', (event) => {
       if (selectedId.value !== jobId) return
@@ -95,20 +112,27 @@ export function useJobs() {
       mergeSummary(data)
     })
     source.addEventListener('job', (event) => {
-      if (selectedId.value !== jobId) return
       const data = JSON.parse((event as MessageEvent).data) as JobSummary
-      applyJobSummary(data)
+      if (selectedId.value === jobId) {
+        applyJobSummary(data)
+      } else {
+        mergeSummary(data)
+      }
+      if (!['running', 'queued'].includes(data.status) && selectedId.value !== jobId) {
+        closeEvents(jobId)
+      }
     })
     source.addEventListener('video', (event) => {
+      if (selectedId.value !== jobId) return
       const data = JSON.parse((event as MessageEvent).data) as VideoItem
       applyVideo(data)
     })
     source.addEventListener('log', (event) => {
+      if (selectedId.value !== jobId) return
       const data = JSON.parse((event as MessageEvent).data) as LogLine
       appendLog(data)
     })
     source.addEventListener('alert', (event) => {
-      if (selectedId.value !== jobId) return
       const data = JSON.parse((event as MessageEvent).data) as {
         code?: string
         message?: string
@@ -136,7 +160,7 @@ export function useJobs() {
     selectedId.value = jobId
     selecting.value = true
     detail.value = null
-    closeEvents()
+    closeInactiveEvents()
     try {
       const data = await fetchJob(jobId)
       if (selectedId.value !== jobId) return
@@ -184,7 +208,7 @@ export function useJobs() {
       if (selectedId.value !== jobId) return
       detail.value = updated
       mergeSummary(updated)
-      if (!eventSource) connectEvents(jobId)
+      if (!eventSources.has(jobId)) connectEvents(jobId)
     } catch (error) {
       showError(messageOf(error))
     } finally {

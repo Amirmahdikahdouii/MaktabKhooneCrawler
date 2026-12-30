@@ -9,6 +9,11 @@ from test_events import free_port
 from test_jobs_api import wait_for_job
 
 from maktabkhoone_downloader.api.app import create_app
+from maktabkhoone_downloader.services.errors import (
+    COURSE_SLUG_REQUIRED,
+    ENROLLMENT_FAILED,
+    ENROLLMENT_STILL_DENIED,
+)
 
 
 def one_video_outline(course_id=346, title="دوره تست"):
@@ -64,7 +69,7 @@ async def test_outline_403_auto_enrolls_retries_and_records_english_log(
     assert enroll_requests[0].headers.get("x-csrftoken") == "csrf-secret"
 
 
-async def test_outline_403_after_successful_enroll_still_denied_returns_enrollment_failed(
+async def test_outline_403_after_successful_enroll_still_denied_returns_coded_error(
     make_app, fake_site
 ):
     fake_site.outline = one_video_outline()
@@ -80,7 +85,7 @@ async def test_outline_403_after_successful_enroll_still_denied_returns_enrollme
 
     assert response.status_code == 403
     payload = response.json()
-    assert payload["code"] == "enrollment_failed"
+    assert payload["code"] == ENROLLMENT_STILL_DENIED
     assert "still denied" in payload["detail"]
     outline_calls = [
         path for _, path in fake_site.calls if path.endswith("/lms/courses/346/outline/")
@@ -104,7 +109,7 @@ async def test_outline_403_when_enrollment_fails_returns_coded_english_error(
 
     assert response.status_code == 403
     payload = response.json()
-    assert payload["code"] == "enrollment_failed"
+    assert payload["code"] == ENROLLMENT_FAILED
     assert "Automatic enrollment failed" in payload["detail"]
     enroll_calls = [
         (method, path)
@@ -128,8 +133,29 @@ async def test_bare_numeric_id_requiring_enrollment_returns_slug_required_withou
 
     assert response.status_code == 403
     payload = response.json()
-    assert payload["code"] == "course_slug_required"
+    assert payload["code"] == COURSE_SLUG_REQUIRED
     assert "full course URL" in payload["detail"]
+    assert not [
+        path
+        for method, path in fake_site.calls
+        if method == "POST" and path.endswith("/enroll/")
+    ]
+
+
+async def test_bare_mk_slug_requiring_enrollment_returns_slug_required_without_enroll_call(
+    make_app, fake_site
+):
+    fake_site.outline = one_video_outline()
+    fake_site.enrollment_required_ids = {346}
+
+    app = make_app()
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.post("/api/jobs", json={"course_url": "mk346"})
+
+    assert response.status_code == 403
+    assert response.json()["code"] == COURSE_SLUG_REQUIRED
     assert not [
         path
         for method, path in fake_site.calls
@@ -221,7 +247,7 @@ async def test_video_url_403_when_enrollment_fails_records_coded_video_and_engli
     assert finished["status"] == "failed"
     video = finished["videos"][0]
     assert video["status"] == "failed"
-    assert video["error_code"] == "enrollment_failed"
+    assert video["error_code"] == ENROLLMENT_FAILED
     assert "Automatic enrollment failed" in video["error"]
     messages = [line["message"] for line in finished["logs"]]
     assert any("Automatic enrollment failed" in message for message in messages)
@@ -279,7 +305,7 @@ async def test_existing_database_without_error_code_column_is_migrated(
             )
             finished = await wait_for_job(client, response.json()["id"])
 
-    assert finished["videos"][0]["error_code"] == "enrollment_failed"
+    assert finished["videos"][0]["error_code"] == ENROLLMENT_FAILED
 
 
 class GateVideoUrlTransport(httpx.AsyncBaseTransport):
@@ -342,7 +368,7 @@ async def test_mid_job_enrollment_failure_emits_alert_event(
                                     alert = data
                                     break
         assert alert is not None
-        assert alert["code"] == "enrollment_failed"
+        assert alert["code"] == ENROLLMENT_FAILED
         assert "Automatic enrollment failed" in alert["message"]
     finally:
         server.should_exit = True

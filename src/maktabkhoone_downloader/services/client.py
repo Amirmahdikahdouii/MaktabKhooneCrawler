@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from urllib.parse import quote
 
@@ -9,10 +10,10 @@ import httpx
 
 from maktabkhoone_downloader.services.auth import API_BASE, SITE_BASE, AuthService
 from maktabkhoone_downloader.services.errors import (
-    CourseAccessError,
     CourseNotFoundError,
     CourseSlugRequiredError,
     EnrollmentError,
+    EnrollmentStillDeniedError,
     ExtractionError,
     StreamError,
 )
@@ -65,7 +66,10 @@ class MaktabKhooneClient:
 
     async def enroll_course(self, ref: CourseRef) -> None:
         """Enroll the logged-in account in a course via its slug endpoint."""
-        if not ref.course_slug:
+        slug_pattern = rf".+-mk{ref.slug_id}$"
+        if not ref.course_slug or not re.match(
+            slug_pattern, ref.course_slug, flags=re.IGNORECASE
+        ):
             raise CourseSlugRequiredError(
                 "Automatic enrollment requires the full course URL; paste the course page link "
                 "instead of only the numeric course id"
@@ -95,23 +99,35 @@ class MaktabKhooneClient:
             )
         raise EnrollmentError(f"Automatic enrollment failed for course {ref.slug_id}")
 
-    async def fetch_course(self, ref: CourseRef) -> dict[str, Any]:
-        """Fetch the course outline and return a normalized payload."""
+    async def _enroll_and_retry_get(
+        self,
+        url: str,
+        ref: CourseRef,
+        denied_message: str,
+    ) -> httpx.Response:
+        await self.enroll_course(ref)
+        response = await self._get(url)
+        if response.status_code == 403:
+            raise EnrollmentStillDeniedError(denied_message)
+        return response
+
+    async def fetch_course(self, ref: CourseRef) -> tuple[dict[str, Any], bool]:
+        """Fetch the course outline, auto-enrolling on 403, and return payload + flag."""
         data: dict[str, Any] | None = None
         enrolled = False
+        denied_message = (
+            f"Automatic enrollment succeeded for course {ref.slug_id}, "
+            "but access is still denied"
+        )
         outline_url = f"{API_BASE}/lms/courses/{ref.slug_id}/outline/"
         response = await self._get(outline_url)
         if response.status_code == 403:
-            await self.enroll_course(ref)
             enrolled = True
-            response = await self._get(outline_url)
-        if response.status_code == 403:
-            if enrolled:
-                raise EnrollmentError(
-                    f"Automatic enrollment succeeded for course {ref.slug_id}, "
-                    "but access is still denied"
-                )
-            raise CourseAccessError("Your account does not have access to this course")
+            response = await self._enroll_and_retry_get(
+                outline_url,
+                ref,
+                denied_message,
+            )
         if response.status_code == 200:
             try:
                 parsed = response.json()
@@ -122,17 +138,15 @@ class MaktabKhooneClient:
             slug = quote(ref.course_slug, safe="")
             fallback_url = f"{API_BASE}/courses/{slug}/chapters/"
             fallback = await self._get(fallback_url)
-            if fallback.status_code == 403 and not enrolled:
-                await self.enroll_course(ref)
-                enrolled = True
-                fallback = await self._get(fallback_url)
             if fallback.status_code == 403:
                 if enrolled:
-                    raise EnrollmentError(
-                        f"Automatic enrollment succeeded for course {ref.slug_id}, "
-                        "but access is still denied"
-                    )
-                raise CourseAccessError("Your account does not have access to this course")
+                    raise EnrollmentStillDeniedError(denied_message)
+                enrolled = True
+                fallback = await self._enroll_and_retry_get(
+                    fallback_url,
+                    ref,
+                    denied_message,
+                )
             if fallback.status_code == 200:
                 try:
                     parsed = fallback.json()
@@ -143,13 +157,11 @@ class MaktabKhooneClient:
             raise CourseNotFoundError(f"Course {ref.slug_id} was not found")
 
         data.setdefault("id", ref.slug_id)
-        if enrolled:
-            data["_auto_enrolled"] = True
         if not data.get("title"):
             data["title"] = await self._fetch_title(ref)
         if not isinstance(data.get("chapters"), list):
             raise ExtractionError("Course response has an unexpected shape")
-        return data
+        return data, enrolled
 
     async def _fetch_title(self, ref: CourseRef) -> str:
         if ref.course_slug:
@@ -183,15 +195,14 @@ class MaktabKhooneClient:
         response = await self._get(video_url_endpoint)
         enrolled = False
         if response.status_code == 403 and course_ref is not None:
-            await self.enroll_course(course_ref)
             enrolled = True
-            response = await self._get(video_url_endpoint)
+            response = await self._enroll_and_retry_get(
+                video_url_endpoint,
+                course_ref,
+                f"Automatic enrollment succeeded for course {course_ref.slug_id}, "
+                f"but access to unit {unit_id} is still denied",
+            )
         if response.status_code in (403, 404, 410):
-            if enrolled:
-                raise EnrollmentError(
-                    f"Automatic enrollment succeeded for course {course_ref.slug_id}, "
-                    f"but access to unit {unit_id} is still denied"
-                )
             raise StreamError(
                 f"Could not resolve video stream for unit {unit_id} (status {response.status_code})"
             )

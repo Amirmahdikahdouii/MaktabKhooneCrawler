@@ -33,6 +33,8 @@ Implement all site access as plain HTTP in the auth and client services using `h
   hook point, but ship no solver or browser automation in the runtime dependency path.
 - Download the best available direct MP4 with resumable `Range` requests; use the HLS
   downloader/`ffmpeg` only as a fallback when no direct MP4 URL is returned.
+- Development-only Playwright tooling may capture real page screenshots for dashboard guide
+  assets. It is not imported by the runtime package or its runtime dependencies.
 
 ## Consequences
 

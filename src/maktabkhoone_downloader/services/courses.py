@@ -32,7 +32,7 @@ def parse_course_ref(value: str) -> CourseRef:
         return CourseRef(slug_id=course_id)
     bare = BARE_MK_RE.match(text)
     if bare:
-        return CourseRef(slug_id=int(bare.group(1)), course_slug=text)
+        return CourseRef(slug_id=int(bare.group(1)))
 
     parsed = urlparse(text if "://" in text else f"https://{text}")
     path = unquote(parsed.path or "")
@@ -121,7 +121,7 @@ def parse_duration_seconds(value: Any) -> int:
     return 0
 
 
-def course_to_outline(data: dict[str, Any]) -> CourseOutline:
+def course_to_outline(data: dict[str, Any], *, enrolled: bool = False) -> CourseOutline:
     """Turn a course outline payload into a sorted CourseOutline."""
     course_id = _as_int(data.get("id"), 0)
     if course_id <= 0:
@@ -186,10 +186,10 @@ def course_to_outline(data: dict[str, Any]) -> CourseOutline:
         title=title,
         chapters=chapters,
         skipped_units=skipped_units,
-        enrolled=bool(data.get("_auto_enrolled")),
+        enrolled=enrolled,
     )
 
 
 async def extract_course(client: MaktabKhooneClient, ref: CourseRef) -> CourseOutline:
-    data = await client.fetch_course(ref)
-    return course_to_outline(data)
+    data, enrolled = await client.fetch_course(ref)
+    return course_to_outline(data, enrolled=enrolled)

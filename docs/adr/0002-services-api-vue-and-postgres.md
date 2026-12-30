@@ -24,8 +24,8 @@ Videos must download one after another, and only one Download Job should run at 
   active jobs interrupted and reset in-flight Videos to pending on startup.
 - Output layout is `<out>/<course title> (<course id>)/<NN - chapter>/<NN - lesson>.mp4`,
   preserving Persian titles while sanitizing filesystem-unsafe characters.
-- Live updates use SSE (`snapshot` then `job`, `video`, and `log` events) backed by an
-  in-process bounded event bus.
+- Live updates use SSE (`snapshot` then `job`, `video`, `log`, and critical `alert` events)
+  backed by an in-process bounded event bus.
 
 ## Consequences
 

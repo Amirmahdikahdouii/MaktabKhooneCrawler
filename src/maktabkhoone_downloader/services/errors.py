@@ -2,6 +2,7 @@
 
 COURSE_ACCESS_DENIED = "course_access_denied"
 ENROLLMENT_FAILED = "enrollment_failed"
+ENROLLMENT_STILL_DENIED = "enrollment_still_denied"
 COURSE_SLUG_REQUIRED = "course_slug_required"
 
 
@@ -34,9 +35,15 @@ class CourseAccessError(ExtractionError):
 
 
 class EnrollmentError(CourseAccessError):
-    """Automatic enrollment failed or access is still denied after enrollment."""
+    """Automatic enrollment failed."""
 
     code = ENROLLMENT_FAILED
+
+
+class EnrollmentStillDeniedError(CourseAccessError):
+    """Enrollment succeeded but the course or unit is still denied."""
+
+    code = ENROLLMENT_STILL_DENIED
 
 
 class CourseSlugRequiredError(CourseAccessError):

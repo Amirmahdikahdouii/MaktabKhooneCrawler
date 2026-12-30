@@ -23,7 +23,7 @@ from maktabkhoone_downloader.services.errors import (
 )
 from maktabkhoone_downloader.services.events import EventBus
 from maktabkhoone_downloader.services.layout import course_folder_name, lesson_output_path
-from maktabkhoone_downloader.services.models import CourseOutline, DownloadProgress
+from maktabkhoone_downloader.services.models import CourseOutline, CourseRef, DownloadProgress
 from maktabkhoone_downloader.services.serialization import job_dict, log_dict, video_dict
 
 logger = logging.getLogger(__name__)
@@ -113,11 +113,7 @@ class JobManager:
             )
             skipped = sum(1 for v in job.videos if v.status == "skipped")
             if outline.enrolled:
-                await self._log(
-                    job.id,
-                    "info",
-                    f"Automatically enrolled in «{outline.title}»",
-                )
+                await self._log_auto_enrollment(job)
             message = f"Queued course «{outline.title}» — {len(job.videos)} videos"
             if skipped:
                 message += f" ({skipped} already on disk)"
@@ -249,6 +245,14 @@ class JobManager:
     def _publish_job(self, job: Job) -> None:
         self.events.publish(str(job.id), "job", job_dict(job))
 
+    async def _log_auto_enrollment(self, job: Job, *, unit_id: int | None = None) -> None:
+        await self._log(
+            job.id,
+            "info",
+            f"Automatically enrolled in «{job.course_title}»",
+            unit_id=unit_id,
+        )
+
     async def _set_video(self, job: Job, video: VideoItem, **fields: object) -> None:
         now = datetime.now(UTC)
         for key, value in fields.items():
@@ -365,7 +369,7 @@ class JobManager:
         video: VideoItem,
         cancel_event: asyncio.Event,
         *,
-        course_ref: Any = None,
+        course_ref: CourseRef | None = None,
     ) -> None:
         jid = str(job.id)
         try:
@@ -422,12 +426,7 @@ class JobManager:
                     course_ref=course_ref,
                 )
                 if stream.enrolled:
-                    await self._log(
-                        jid,
-                        "info",
-                        f"Automatically enrolled in «{job.course_title}»",
-                        unit_id=video.unit_id,
-                    )
+                    await self._log_auto_enrollment(job, unit_id=video.unit_id)
 
                 async def on_progress(update: DownloadProgress) -> None:
                     await self._set_video(

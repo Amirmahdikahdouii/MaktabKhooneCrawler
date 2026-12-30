@@ -13,7 +13,9 @@ hierarchy, and downloads them one after another with live progress and logs.
   `downloads/<course title> (<id>)/<NN - chapter>/<NN - lesson>.mp4`
 - Resumable direct downloads (`Range`), skip-existing, force redownload, cancel/resume
 - Sequential queue: one course job and one video at a time, persisted in Postgres
-- Vue 3 RTL dashboard with SSE (snapshot, job, video, and log events)
+- Automatic enrollment when a course or video request is denied with `403`
+- Vue 3 RTL dashboard with SSE (snapshot, job, video, log, and alert events)
+- Inline link-copy guide with a Remotion motion captured from the real course page
 
 ## Setup
 
@@ -69,7 +71,7 @@ For frontend development, run `npm run dev` in `frontend/` (Vite proxies `/api` 
 - `GET /api/jobs` — list Download Jobs
 - `POST /api/jobs` — body `{ "course_url": "...", "force": false }`; creates or resumes a job
 - `GET /api/jobs/{id}` — job detail with videos and logs
-- `GET /api/jobs/{id}/events` — SSE stream (`snapshot`, `job`, `video`, `log`)
+- `GET /api/jobs/{id}/events` — SSE stream (`snapshot`, `job`, `video`, `log`, `alert`)
 - `POST /api/jobs/{id}/resume`
 - `POST /api/jobs/{id}/cancel`
 
@@ -89,3 +91,7 @@ uv run ruff check .
   automatically when rejected.
 - Only lecture/video units are downloaded; quizzes, attachments, audio, and subtitles are
   skipped and logged.
+- If a course returns `403`, the downloader attempts enrollment automatically and retries
+  once. Frontend alerts for enrollment/access failures are Persian while job logs stay
+  English. The dashboard's help icon shows a Remotion motion explaining how to copy the
+  correct course link.
