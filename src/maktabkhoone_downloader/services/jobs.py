@@ -20,6 +20,7 @@ from maktabkhoone_downloader.services.errors import (
     ExtractionError,
     JobConflictError,
     JobNotFoundError,
+    StreamError,
     VideoSelectionError,
 )
 from maktabkhoone_downloader.services.events import EventBus
@@ -66,6 +67,7 @@ class JobManager:
         self._worker_task: asyncio.Task[None] | None = None
         self._cancel_events: dict[str, asyncio.Event] = {}
         self._active_job_id: str | None = None
+        self._create_lock = asyncio.Lock()
         self._transition_lock = asyncio.Lock()
 
     # ------------------------------------------------------------------ lifecycle
@@ -101,50 +103,57 @@ class JobManager:
         extract_only: bool = False,
     ) -> tuple[Job, bool]:
         ref = parse_course_ref(course_input)
-        async with self._transition_lock:
-            existing = await self.repo.find_job_for_course(
-                ref.slug_id, include_completed=extract_only
-            )
-            if existing is not None:
-                if force and not existing.force and existing.status not in ("running", "queued"):
-                    await self.repo.update_job(existing.id, force=True)
-                    existing.force = True
-                if extract_only:
-                    return existing, False
-                if existing.status == "ready":
-                    started = await self._queue_job(existing, [v.id for v in existing.videos])
-                    return started, False
-                if existing.status in ("interrupted", "failed", "canceled"):
-                    resumed = await self._queue_job(existing)
-                    return resumed, True
-                return existing, False
-
-            outline = await extract_course(self.client, ref)
-            job = await self._create_job_from_outline(
-                outline,
-                course_input=course_input,
-                force=force,
-                status="ready" if extract_only else "queued",
-            )
-            skipped = sum(1 for v in job.videos if v.status == "skipped")
-            if outline.enrolled:
-                await self._log_auto_enrollment(job)
-            action = "Extracted" if extract_only else "Queued"
-            message = f"{action} course «{outline.title}» — {len(job.videos)} videos"
-            if skipped:
-                message += f" ({skipped} already on disk)"
-            await self._log(job.id, "info", message)
-            for skipped in outline.skipped_units:
-                await self._log(job.id, "warning", f"Skipped non-video unit: {skipped}")
-            if outline.skipped_units:
-                await self._log(
-                    job.id,
-                    "warning",
-                    f"Skipped {len(outline.skipped_units)} non-video unit(s)",
+        async with self._create_lock:
+            async with self._transition_lock:
+                existing = await self.repo.find_job_for_course(
+                    ref.slug_id, include_completed=extract_only
                 )
-            if not extract_only:
-                self._enqueue(str(job.id))
+                if existing is not None:
+                    if existing.status == "ready" and not extract_only:
+                        raise JobConflictError("Select videos before starting this course")
+                    if force and not existing.force and not self._is_active(existing):
+                        await self.repo.update_job(existing.id, force=True)
+                        existing.force = True
+                    if not extract_only and existing.status in (
+                        "interrupted",
+                        "failed",
+                        "canceled",
+                    ):
+                        return await self._queue_job(existing), True
+                    return existing, False
+            outline = await extract_course(self.client, ref)
+            async with self._transition_lock:
+                job = await self._save_course(outline, course_input, force, extract_only)
             return job, False
+
+    async def _save_course(
+        self, outline: CourseOutline, course_input: str, force: bool, extract_only: bool
+    ) -> Job:
+        job = await self._create_job_from_outline(
+            outline,
+            course_input=course_input,
+            force=force,
+            status="ready" if extract_only else "queued",
+        )
+        skipped = sum(1 for v in job.videos if v.status == "skipped")
+        if outline.enrolled:
+            await self._log_auto_enrollment(job)
+        action = "Extracted" if extract_only else "Queued"
+        message = f"{action} course «{outline.title}» — {len(job.videos)} videos"
+        if skipped:
+            message += f" ({skipped} already on disk)"
+        await self._log(job.id, "info", message)
+        for skipped in outline.skipped_units:
+            await self._log(job.id, "warning", f"Skipped non-video unit: {skipped}")
+        if outline.skipped_units:
+            await self._log(
+                job.id,
+                "warning",
+                f"Skipped {len(outline.skipped_units)} non-video unit(s)",
+            )
+        if not extract_only:
+            self._enqueue(str(job.id))
+        return job
 
     async def _create_job_from_outline(
         self,
@@ -205,10 +214,13 @@ class JobManager:
             raise JobNotFoundError("Job not found")
         return job
 
+    def _is_active(self, job: Job) -> bool:
+        return str(job.id) == self._active_job_id or job.status in ("queued", "running")
+
     async def start_download(self, job_id: str, video_ids: list[int]) -> Job:
         async with self._transition_lock:
             job = await self._require_job(job_id)
-            if str(job.id) == self._active_job_id or job.status in ("queued", "running"):
+            if self._is_active(job):
                 raise JobConflictError("Job is already queued or running")
             selected = set(video_ids)
             if (
@@ -219,15 +231,21 @@ class JobManager:
                 raise VideoSelectionError("Select one or more distinct videos from this course")
             return await self._queue_job(job, video_ids)
 
-    async def export_links(self, job_id: str, video_id: int | None) -> list[dict[str, Any]]:
+    async def export_links(self, job_id: str, video_id: int | None) -> dict[str, Any]:
         job = await self._require_job(job_id)
         videos = [video for video in job.videos if video_id is None or video.id == video_id]
         if not videos:
             raise JobNotFoundError("Video not found in this course")
-        course_ref = parse_course_ref(job.course_url)
         links = []
+        unavailable = []
         for video in videos:
-            stream = await self.client.fetch_video_url(video.unit_id, course_ref=course_ref)
+            try:
+                stream = await self.client.fetch_video_url(video.unit_id)
+            except StreamError as exc:
+                if video_id is not None:
+                    raise
+                unavailable.append({"id": video.id, "title": video.lesson_title, "error": str(exc)})
+                continue
             links.append(
                 {
                     "id": video.id,
@@ -237,12 +255,15 @@ class JobManager:
                     "url": stream.url,
                 }
             )
-        return links
+        result = {"videos": links}
+        if unavailable:
+            result["unavailable"] = unavailable
+        return result
 
     async def resume(self, job_id: str) -> Job:
         async with self._transition_lock:
             job = await self._require_job(job_id)
-            if str(job.id) == self._active_job_id or job.status not in (
+            if self._is_active(job) or job.status not in (
                 "interrupted",
                 "failed",
                 "canceled",
@@ -253,14 +274,14 @@ class JobManager:
     async def delete(self, job_id: str) -> None:
         async with self._transition_lock:
             job = await self._require_job(job_id)
-            if str(job.id) == self._active_job_id or job.status in ("queued", "running"):
+            if self._is_active(job):
                 raise JobConflictError("Cancel the download before removing the course")
             await self.repo.delete_job(job.id)
             self.events.publish(str(job.id), "deleted", {"id": str(job.id)})
 
     async def _queue_job(self, job: Job, video_ids: list[int] | None = None) -> Job:
         jid = str(job.id)
-        await self.repo.queue_job(jid, force=job.force, video_ids=video_ids)
+        await self.repo.queue_job(job, video_ids=video_ids)
         updated = await self._require_job(jid)
         message = "Job resumed" if video_ids is None else f"Queued {len(video_ids)} selected videos"
         await self._log(jid, "info", message)

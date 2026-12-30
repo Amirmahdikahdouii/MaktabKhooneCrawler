@@ -73,6 +73,7 @@ async def test_extract_then_download_only_selected_videos_in_requested_order(
         assert [v["unit_id"] for v in preview["videos"]] == [101, 102, 104]
         job_url = f"/api/jobs/{preview['id']}"
         assert (await client.post(f"{job_url}/resume")).status_code == 409
+        assert (await client.post("/api/jobs", json={"course_url": "mk346"})).status_code == 409
         await asyncio.sleep(0.05)
         assert not list(settings.out_dir.rglob("*.mp4"))
         assert not any(path.startswith("/videos/") for _, path in two_video_site.calls)
@@ -115,7 +116,37 @@ async def test_export_one_or_all_course_links_without_downloading(make_app, two_
             "https://cdn.maktabkhooneh.org/videos/104/lq.mp4",
         ]
         assert (await client.get(url, params={"video_id": 9999})).status_code == 404
+        two_video_site.video_url_forbidden_ids.add(102)
+        partial = await client.get(url)
+        assert partial.status_code == 200
+        assert [video["id"] for video in partial.json()["videos"]] == [
+            preview["videos"][0]["id"],
+            preview["videos"][2]["id"],
+        ]
+        assert partial.json()["unavailable"][0]["id"] == preview["videos"][1]["id"]
         assert not any(path.startswith("/videos/") for _, path in two_video_site.calls)
+
+
+async def test_forced_download_does_not_reset_unselected_video_state(make_app, two_video_site):
+    app = make_app()
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        response = await client.post(
+            "/api/jobs/extract", json={"course_url": "mk346", "force": True}
+        )
+        preview = response.json()
+        job_id = preview["id"]
+        first, second, _ = [v["id"] for v in preview["videos"]]
+        for video_id in (first, second):
+            response = await client.post(
+                f"/api/jobs/{job_id}/start", json={"video_ids": [video_id]}
+            )
+            assert response.status_code == 200
+            finished = await wait_for_job(client, job_id)
+            assert finished["status"] == "completed"
+        assert [v["status"] for v in finished["videos"]] == ["done", "done", "pending"]
 
 
 async def test_removing_course_preserves_downloaded_files(make_app, two_video_site, settings):

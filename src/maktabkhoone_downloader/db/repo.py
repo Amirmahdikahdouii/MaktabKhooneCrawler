@@ -162,35 +162,33 @@ class JobRepository:
             )
             await session.commit()
 
-    async def queue_job(
-        self, job_id: uuid.UUID | str, *, force: bool = False, video_ids: list[int] | None = None
-    ) -> None:
-        parsed = _as_uuid(job_id)
-        if parsed is None:
-            return
+    async def queue_job(self, job: Job, *, video_ids: list[int] | None = None) -> None:
         now = _now()
         resettable = ["downloading", "assembling", "failed", "canceled"]
-        if force:
+        if job.force:
             resettable.append("skipped")
         job_fields = dict(status="queued", error=None, finished_at=None, updated_at=now)
         if video_ids is not None:
             job_fields.update(download_video_ids=video_ids, started_at=None)
-            if force:
+            if job.force:
                 resettable.append("done")
+        selected = video_ids if video_ids is not None else job.download_video_ids
+        reset = update(VideoItem).where(
+            VideoItem.job_id == job.id, VideoItem.status.in_(resettable)
+        )
+        if selected is not None:
+            reset = reset.where(VideoItem.id.in_(selected))
         async with self.session_factory() as session:
-            await session.execute(update(Job).where(Job.id == parsed).values(**job_fields))
+            await session.execute(update(Job).where(Job.id == job.id).values(**job_fields))
             await session.execute(
-                update(VideoItem)
-                .where(
-                    VideoItem.job_id == parsed,
-                    VideoItem.status.in_(resettable),
-                )
-                .values(
+                reset.values(
                     status="pending",
                     speed_bps=None,
                     error=None,
                     error_code=None,
                     progress=0.0,
+                    downloaded_bytes=0,
+                    total_bytes=None,
                     updated_at=now,
                 )
             )

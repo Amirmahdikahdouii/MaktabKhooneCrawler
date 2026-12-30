@@ -47,7 +47,7 @@ export async function fetchJob(jobId: string): Promise<JobDetail> {
   return request<JobDetail>(`/api/jobs/${jobId}`)
 }
 
-export async function createJob(payload: CreateJobPayload): Promise<JobDetail> {
+export async function extractCourseVideos(payload: CreateJobPayload): Promise<JobDetail> {
   return request<JobDetail>('/api/jobs/extract', {
     method: 'POST',
     body: JSON.stringify(payload),
@@ -65,7 +65,10 @@ export function deleteJob(jobId: string): Promise<void> {
   return request<void>(`/api/jobs/${jobId}`, { method: 'DELETE' })
 }
 
-export function fetchVideoLinks(jobId: string, videoId?: number): Promise<{ videos: VideoLink[] }> {
+export function fetchVideoLinks(jobId: string, videoId?: number): Promise<{
+  videos: VideoLink[]
+  unavailable?: { id: number; title: string; error: string }[]
+}> {
   const query = videoId === undefined ? '' : `?video_id=${videoId}`
   return request(`/api/jobs/${jobId}/links${query}`)
 }

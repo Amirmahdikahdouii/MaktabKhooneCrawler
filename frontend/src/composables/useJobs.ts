@@ -1,5 +1,5 @@
 import { onBeforeUnmount, ref } from 'vue'
-import { cancelJob, createJob, deleteJob, fetchJob, fetchJobs, fetchVideoLinks, resumeJob, startJob } from '../api'
+import { cancelJob, deleteJob, extractCourseVideos, fetchJob, fetchJobs, fetchVideoLinks, resumeJob, startJob } from '../api'
 import { translateError } from '../errors'
 import type { CreateJobPayload, JobDetail, JobSummary, LogLine, VideoItem } from '../types'
 
@@ -179,7 +179,7 @@ export function useJobs() {
     creating.value = true
     dismissError()
     try {
-      const created = await createJob(payload)
+      const created = await extractCourseVideos(payload)
       selectedId.value = created.id
       detail.value = created
       selecting.value = false
@@ -263,6 +263,9 @@ export function useJobs() {
         : `course-${job.course_id}-links.json`
       link.click()
       setTimeout(() => URL.revokeObjectURL(url), 1000)
+      if (data.unavailable?.length) {
+        showError(`لینک ${data.unavailable.length.toLocaleString('fa-IR')} ویدیو در دسترس نبود. جزئیات در فایل خروجی ثبت شد.`)
+      }
     } catch (error) {
       showError(messageOf(error))
     } finally {

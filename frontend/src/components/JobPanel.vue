@@ -63,7 +63,6 @@ const logsOpen = ref(true)
 const logsBox = ref<HTMLElement | null>(null)
 
 const statusMeta = computed(() => jobStatusMeta(props.job.status))
-const canCancel = computed(() => ['running', 'queued'].includes(props.job.status))
 const canResume = computed(() =>
   ['interrupted', 'failed', 'canceled'].includes(props.job.status),
 )
@@ -202,7 +201,7 @@ function toggleLogs() {
             {{ exporting ? 'در حال دریافت لینک‌ها…' : 'خروجی همه لینک‌ها' }}
           </button>
           <button
-            v-if="canCancel"
+            v-if="isActive"
             type="button"
             class="inline-flex h-10 items-center gap-2 rounded-xl border border-rose-400/25 bg-rose-500/10 px-4 text-xs font-bold text-rose-200 transition hover:border-rose-400/45 hover:bg-rose-500/15 disabled:cursor-not-allowed disabled:opacity-50"
             :disabled="actionPending"
@@ -452,7 +451,11 @@ function toggleLogs() {
                       class="inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[10px] font-medium"
                       :class="videoStatusMeta(video.status).chip"
                     >
-                      {{ videoStatusMeta(video.status).label }}
+                      {{ video.status === 'pending' && job.status === 'ready'
+                        ? 'آماده انتخاب'
+                        : video.status === 'pending' && job.download_video_ids && !ranks.has(video.id)
+                          ? 'در این نوبت انتخاب نشده'
+                          : videoStatusMeta(video.status).label }}
                     </span>
                   </div>
 

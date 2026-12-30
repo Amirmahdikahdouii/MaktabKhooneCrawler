@@ -64,8 +64,10 @@ Open <http://127.0.0.1:8000>.
 
 Paste a course link and extract its video list. Then select the videos you want, drag them
 into order (or use the arrow buttons), and start the download. You can export one video link
-as a text file or all course links as JSON. Exported URLs may expire. Removing a course from
-the dashboard does not delete any files; cancel an active download before removing it.
+as a text file or all course links as JSON. Bulk exports list any unavailable videos, and
+exported URLs may expire. Each course entry shows progress for its latest selection and
+keeps the logs of earlier downloads. Removing a course from the dashboard does not delete
+any files; cancel an active download before removing it.
 
 For frontend development, run `npm run dev` in `frontend/` (Vite proxies `/api` to
 `127.0.0.1:8000`).

@@ -149,7 +149,7 @@ async def export_links(job_id: str, request: Request, video_id: int | None = Non
         links = await get_manager(request).export_links(job_id, video_id)
     except MaktabKhooneError as exc:
         return _to_error_response(exc)
-    return JSONResponse({"videos": links}, headers={"Cache-Control": "no-store"})
+    return JSONResponse(links, headers={"Cache-Control": "no-store"})
 
 
 @router.delete("/jobs/{job_id}", status_code=204)
