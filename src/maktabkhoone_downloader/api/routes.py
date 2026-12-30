@@ -1,0 +1,158 @@
+"""REST and SSE endpoints."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+from sse_starlette.sse import EventSourceResponse
+
+from maktabkhoone_downloader.db.models import Job
+from maktabkhoone_downloader.db.repo import JobRepository
+from maktabkhoone_downloader.services.errors import (
+    AuthError,
+    CourseAccessError,
+    CourseNotFoundError,
+    ExtractionError,
+    JobConflictError,
+    JobNotFoundError,
+    MaktabKhooneError,
+)
+from maktabkhoone_downloader.services.events import EventBus
+from maktabkhoone_downloader.services.jobs import JobManager
+from maktabkhoone_downloader.services.serialization import job_detail_dict, job_dict
+
+router = APIRouter()
+
+
+class CreateJobRequest(BaseModel):
+    course_url: str = Field(min_length=1, max_length=2048)
+    force: bool = False
+
+
+def get_manager(request: Request) -> JobManager:
+    return request.app.state.manager
+
+
+def get_repo(request: Request) -> JobRepository:
+    return request.app.state.repo
+
+
+def get_events(request: Request) -> EventBus:
+    return request.app.state.events
+
+
+def _to_http_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, JobNotFoundError):
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, AuthError):
+        return HTTPException(status_code=401, detail=str(exc))
+    if isinstance(exc, CourseNotFoundError):
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, CourseAccessError):
+        return HTTPException(status_code=403, detail=str(exc))
+    if isinstance(exc, JobConflictError):
+        return HTTPException(status_code=409, detail=str(exc))
+    if isinstance(exc, ExtractionError):
+        return HTTPException(status_code=400, detail=str(exc))
+    if isinstance(exc, MaktabKhooneError):
+        return HTTPException(status_code=502, detail=str(exc))
+    return HTTPException(status_code=500, detail="Unexpected server error")
+
+
+async def _detail(repo: JobRepository, job: Job) -> dict[str, Any]:
+    logs = await repo.get_logs(job.id)
+    return job_detail_dict(job, logs)
+
+
+@router.get("/health")
+async def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@router.get("/jobs")
+async def list_jobs(request: Request) -> dict[str, Any]:
+    repo = get_repo(request)
+    jobs = await repo.list_jobs()
+    return {"jobs": [job_dict(job) for job in jobs]}
+
+
+@router.post("/jobs")
+async def create_job(payload: CreateJobRequest, request: Request) -> dict[str, Any]:
+    manager = get_manager(request)
+    repo = get_repo(request)
+    try:
+        job, _resumed = await manager.create_or_resume(
+            payload.course_url,
+            force=payload.force,
+        )
+    except MaktabKhooneError as exc:
+        raise _to_http_error(exc) from exc
+    refreshed = await repo.get_job(job.id)
+    return await _detail(repo, refreshed or job)
+
+
+@router.get("/jobs/{job_id}")
+async def get_job(job_id: str, request: Request) -> dict[str, Any]:
+    repo = get_repo(request)
+    job = await repo.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return await _detail(repo, job)
+
+
+@router.get("/jobs/{job_id}/events")
+async def job_events(job_id: str, request: Request) -> EventSourceResponse:
+    repo = get_repo(request)
+    events = get_events(request)
+    job = await repo.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    jid = str(job.id)
+
+    async def event_source():
+        queue = events.subscribe(jid)
+        try:
+            fresh = await repo.get_job(jid)
+            logs = await repo.get_logs(jid)
+            if fresh is not None:
+                yield {
+                    "event": "snapshot",
+                    "data": json.dumps(job_detail_dict(fresh, logs), ensure_ascii=False),
+                }
+            while True:
+                item = await queue.get()
+                yield {
+                    "event": item["event"],
+                    "data": json.dumps(item["data"], ensure_ascii=False),
+                }
+        finally:
+            events.unsubscribe(jid, queue)
+
+    return EventSourceResponse(event_source(), ping=15)
+
+
+@router.post("/jobs/{job_id}/resume")
+async def resume_job(job_id: str, request: Request) -> dict[str, Any]:
+    manager = get_manager(request)
+    repo = get_repo(request)
+    try:
+        job = await manager.resume(job_id)
+    except MaktabKhooneError as exc:
+        raise _to_http_error(exc) from exc
+    refreshed = await repo.get_job(job.id)
+    return await _detail(repo, refreshed or job)
+
+
+@router.post("/jobs/{job_id}/cancel")
+async def cancel_job(job_id: str, request: Request) -> dict[str, Any]:
+    manager = get_manager(request)
+    repo = get_repo(request)
+    try:
+        job = await manager.cancel(job_id)
+    except MaktabKhooneError as exc:
+        raise _to_http_error(exc) from exc
+    refreshed = await repo.get_job(job.id)
+    return await _detail(repo, refreshed or job)

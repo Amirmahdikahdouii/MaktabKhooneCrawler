@@ -1,0 +1,173 @@
+"""Repository methods for jobs, videos, and logs."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+
+from maktabkhoone_downloader.db.models import Base, Job, LogLine, VideoItem
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _as_uuid(value: uuid.UUID | str) -> uuid.UUID | None:
+    if isinstance(value, uuid.UUID):
+        return value
+    try:
+        return uuid.UUID(str(value))
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+class JobRepository:
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        session_factory: async_sessionmaker[AsyncSession],
+    ) -> None:
+        self.engine = engine
+        self.session_factory = session_factory
+
+    async def create_schema(self) -> None:
+        async with self.engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+
+    async def mark_interrupted(self) -> None:
+        """Mark leftover active jobs as interrupted on app startup."""
+        async with self.session_factory() as session:
+            await session.execute(
+                update(Job)
+                .where(Job.status.in_(("queued", "running")))
+                .values(status="interrupted", updated_at=_now())
+            )
+            await session.execute(
+                update(VideoItem)
+                .where(VideoItem.status.in_(("downloading", "assembling")))
+                .values(status="pending", speed_bps=None, updated_at=_now())
+            )
+            await session.commit()
+
+    async def create_job(self, job: Job, videos: list[VideoItem]) -> Job:
+        async with self.session_factory() as session:
+            session.add(job)
+            await session.flush()
+            for video in videos:
+                video.job_id = job.id
+                session.add(video)
+            await session.commit()
+            job_id = job.id
+        loaded = await self.get_job(job_id)
+        assert loaded is not None
+        return loaded
+
+    async def get_job(self, job_id: uuid.UUID | str) -> Job | None:
+        parsed = _as_uuid(job_id)
+        if parsed is None:
+            return None
+        async with self.session_factory() as session:
+            result = await session.execute(select(Job).where(Job.id == parsed))
+            return result.scalar_one_or_none()
+
+    async def list_jobs(self, limit: int = 100) -> list[Job]:
+        async with self.session_factory() as session:
+            result = await session.execute(select(Job).order_by(Job.created_at.desc()).limit(limit))
+            return list(result.scalars().all())
+
+    async def find_unfinished_job(self, course_id: int) -> Job | None:
+        async with self.session_factory() as session:
+            result = await session.execute(
+                select(Job)
+                .where(
+                    Job.course_id == course_id,
+                    Job.status.in_(("queued", "running", "interrupted", "failed", "canceled")),
+                )
+                .order_by(Job.created_at.desc())
+                .limit(1)
+            )
+            return result.scalar_one_or_none()
+
+    async def get_logs(self, job_id: uuid.UUID | str, limit: int = 500) -> list[LogLine]:
+        parsed = _as_uuid(job_id)
+        if parsed is None:
+            return []
+        async with self.session_factory() as session:
+            result = await session.execute(
+                select(LogLine)
+                .where(LogLine.job_id == parsed)
+                .order_by(LogLine.id.desc())
+                .limit(limit)
+            )
+            lines = list(result.scalars().all())
+        lines.reverse()
+        return lines
+
+    async def add_log(
+        self,
+        job_id: uuid.UUID | str,
+        level: str,
+        message: str,
+        unit_id: int | None = None,
+    ) -> LogLine | None:
+        parsed = _as_uuid(job_id)
+        if parsed is None:
+            return None
+        line = LogLine(
+            job_id=parsed,
+            level=level,
+            message=message,
+            unit_id=unit_id,
+            ts=_now(),
+        )
+        async with self.session_factory() as session:
+            session.add(line)
+            await session.commit()
+            await session.refresh(line)
+        return line
+
+    async def update_job(self, job_id: uuid.UUID | str, **fields: object) -> None:
+        parsed = _as_uuid(job_id)
+        if parsed is None:
+            return
+        fields.setdefault("updated_at", _now())
+        async with self.session_factory() as session:
+            await session.execute(update(Job).where(Job.id == parsed).values(**fields))
+            await session.commit()
+
+    async def update_video(self, video_id: int, **fields: object) -> None:
+        fields.setdefault("updated_at", _now())
+        async with self.session_factory() as session:
+            await session.execute(
+                update(VideoItem).where(VideoItem.id == video_id).values(**fields)
+            )
+            await session.commit()
+
+    async def reset_job_for_resume(self, job_id: uuid.UUID | str) -> None:
+        parsed = _as_uuid(job_id)
+        if parsed is None:
+            return
+        now = _now()
+        async with self.session_factory() as session:
+            await session.execute(
+                update(Job)
+                .where(Job.id == parsed)
+                .values(
+                    status="queued",
+                    error=None,
+                    finished_at=None,
+                    updated_at=now,
+                )
+            )
+            await session.execute(
+                update(VideoItem)
+                .where(
+                    VideoItem.job_id == parsed,
+                    VideoItem.status.in_(("downloading", "assembling", "failed", "canceled")),
+                )
+                .values(status="pending", speed_bps=None, error=None, updated_at=now)
+            )
+            await session.commit()
