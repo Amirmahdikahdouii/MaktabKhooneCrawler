@@ -130,7 +130,7 @@ def stub_api(
         if request.method == "GET" and request.url.endswith("/api/jobs"):
             route.fulfill(json={"jobs": jobs if jobs is not None else []})
             return
-        if request.method == "POST" and request.url.endswith("/api/jobs"):
+        if request.method == "POST" and request.url.endswith("/api/jobs/extract"):
             route.fulfill(status=create_status, json=create_body or jobs_body)
             return
         if "/api/jobs/" in request.url and request.url.endswith("/events"):
@@ -162,7 +162,7 @@ def test_job_creation_enrollment_error_shows_persian_toast(browser, vite_url):
     page.goto(vite_url)
     page.wait_for_load_state("networkidle")
     page.fill("#course-url", "https://maktabkhooneh.org/course/دوره-تست-mk346/")
-    page.get_by_role("button", name="شروع دانلود").click()
+    page.get_by_role("button", name="استخراج ویدیوها").click()
     alert = page.get_by_role("alert")
     alert.wait_for(timeout=5000)
     text = alert.inner_text()
@@ -235,7 +235,7 @@ def test_slug_required_error_shows_persian_guidance_to_hint(browser, vite_url):
     page.goto(vite_url)
     page.wait_for_load_state("networkidle")
     page.fill("#course-url", "346")
-    page.get_by_role("button", name="شروع دانلود").click()
+    page.get_by_role("button", name="استخراج ویدیوها").click()
     alert = page.get_by_role("alert")
     alert.wait_for(timeout=5000)
     text = alert.inner_text()
@@ -313,7 +313,7 @@ def test_unknown_error_code_falls_back_to_server_detail(browser, vite_url):
     page.goto(vite_url)
     page.wait_for_load_state("networkidle")
     page.fill("#course-url", "https://maktabkhooneh.org/course/دوره-تست-mk346/")
-    page.get_by_role("button", name="شروع دانلود").click()
+    page.get_by_role("button", name="استخراج ویدیوها").click()
     alert = page.get_by_role("alert")
     alert.wait_for(timeout=5000)
     assert alert.inner_text() == "Some upstream detail"
@@ -333,7 +333,7 @@ def test_course_access_denied_code_shows_persian_toast(browser, vite_url):
     page.goto(vite_url)
     page.wait_for_load_state("networkidle")
     page.fill("#course-url", "https://maktabkhooneh.org/course/دوره-تست-mk346/")
-    page.get_by_role("button", name="شروع دانلود").click()
+    page.get_by_role("button", name="استخراج ویدیوها").click()
     alert = page.get_by_role("alert")
     alert.wait_for(timeout=5000)
     text = alert.inner_text()
@@ -354,7 +354,7 @@ def test_mid_job_enrollment_alert_event_shows_persian_toast(browser, vite_url):
     page.goto(vite_url)
     page.wait_for_load_state("networkidle")
     page.fill("#course-url", "https://maktabkhooneh.org/course/دوره-تست-mk346/")
-    page.get_by_role("button", name="شروع دانلود").click()
+    page.get_by_role("button", name="استخراج ویدیوها").click()
     alert = page.get_by_role("alert")
     alert.wait_for(timeout=5000)
     text = alert.inner_text()
